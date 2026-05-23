@@ -15,6 +15,20 @@ class CocoBuilder:
             "categories": categories,
         }
 
+    @classmethod
+    def from_file(cls, path: Path) -> "CocoBuilder":
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        categories = list(payload.get("categories") or [])
+        builder = cls(categories)
+        builder.data = payload
+        image_ids = [int(image["id"]) for image in payload.get("images") or []]
+        ann_ids = [int(ann["id"]) for ann in payload.get("annotations") or []]
+        builder._next_image_id = (max(image_ids) if image_ids else 0) + 1
+        builder._next_ann_id = (max(ann_ids) if ann_ids else 0) + 1
+        if not builder.data.get("categories"):
+            builder.data["categories"] = categories
+        return builder
+
     def add_image(self, file_name: str, width: int, height: int) -> int:
         image_id = self._next_image_id
         self._next_image_id += 1
@@ -53,6 +67,38 @@ class CocoBuilder:
             }
         )
         return ann_id
+
+    def find_annotation(self, annotation_id: int) -> dict[str, Any]:
+        for ann in self.data["annotations"]:
+            if int(ann["id"]) == annotation_id:
+                return ann
+        raise KeyError(f"Annotation {annotation_id} not found")
+
+    def find_image(self, image_id: int) -> dict[str, Any]:
+        for image in self.data["images"]:
+            if int(image["id"]) == image_id:
+                return image
+        raise KeyError(f"Image {image_id} not found")
+
+    def find_image_by_name(self, file_name: str) -> dict[str, Any]:
+        for image in self.data["images"]:
+            if str(image["file_name"]) == file_name:
+                return image
+        raise KeyError(f"Image {file_name!r} not found")
+
+    def update_annotation_geometry(
+        self,
+        annotation_id: int,
+        *,
+        segmentation: list[list[float]],
+        bbox: list[float],
+        area: float,
+    ) -> dict[str, Any]:
+        ann = self.find_annotation(annotation_id)
+        ann["segmentation"] = segmentation
+        ann["bbox"] = bbox
+        ann["area"] = area
+        return ann
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

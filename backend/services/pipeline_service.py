@@ -8,12 +8,13 @@ from typing import Any
 
 from backend.ai.factory import AIEngineFactory
 from backend.export.yolo import export_coco_to_yolo_labels
+from backend.services.annotation_mode import set_annotation_mode
 from backend.pipelines.detection import run_detection_pipeline
 from backend.pipelines.instance import run_instance_pipeline
 from backend.pipelines.panoptic import run_panoptic_pipeline
 from backend.pipelines.semantic import run_semantic_pipeline
 from backend.services.types import PipelineRequest
-from backend.utils.image_io import collect_image_paths
+from backend.utils.image_io import collect_image_paths, with_numbered_names
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +41,13 @@ class PipelineService:
             return
 
         try:
-            items = collect_image_paths(
-                image_paths=request.image_paths,
-                folder_path=request.folder_path,
-                video_path=request.video_path,
-                frame_stride=request.frame_stride,
+            items = with_numbered_names(
+                collect_image_paths(
+                    image_paths=request.image_paths,
+                    folder_path=request.folder_path,
+                    video_path=request.video_path,
+                    frame_stride=request.frame_stride,
+                )
             )
         except Exception as exc:
             yield {"type": "error", "message": str(exc)}
@@ -65,6 +68,9 @@ class PipelineService:
 
         output_dir = Path(request.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "images").mkdir(parents=True, exist_ok=True)
+        if "yolo" in request.export_formats:
+            (output_dir / "labels").mkdir(parents=True, exist_ok=True)
         preview_all: list[dict[str, Any]] = []
         dataset_builder = None
         ann_path = output_dir / "annotations.json"
@@ -78,6 +84,7 @@ class PipelineService:
                 "current": index,
                 "target": total,
                 "file_name": file_name,
+                "detail": f"Processing {file_name}...",
             }
 
             item_builder, preview, _ = await asyncio.to_thread(runner, self._factory, request, [item])
@@ -87,6 +94,11 @@ class PipelineService:
             else:
                 dataset_builder.merge(item_builder)
             await asyncio.to_thread(dataset_builder.save, ann_path)
+            if index == 1:
+                set_annotation_mode(
+                    dataset_builder.data,
+                    "segmentation" if request.pipeline_mode != "detection" else "bbox",
+                )
 
         if dataset_builder is None:
             yield {"type": "error", "message": "Pipeline produced no dataset output"}

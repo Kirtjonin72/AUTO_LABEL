@@ -21,8 +21,8 @@ class Sam2Spec:
 
 
 FLORENCE_MODELS: dict[str, FlorenceSpec] = {
-    "florence-2-base": FlorenceSpec("florence-2-base", "microsoft/Florence-2-base"),
-    "florence-2-large": FlorenceSpec("florence-2-large", "microsoft/Florence-2-large"),
+    "florence-2-base": FlorenceSpec("florence-2-base", "ducviet00/Florence-2-base-hf"),
+    "florence-2-large": FlorenceSpec("florence-2-large", "ducviet00/Florence-2-large-hf"),
 }
 
 SAM2_MODELS: dict[str, Sam2Spec] = {

@@ -40,6 +40,19 @@ def extract_video_frames(video_path: Path, frame_stride: int = 1) -> list[tuple[
     return frames
 
 
+def numbered_image_name(index: int) -> str:
+    return f"{index:04d}.jpg"
+
+
+def with_numbered_names(
+    items: list[tuple[str, Path | None, np.ndarray | None]],
+) -> list[tuple[str, Path | None, np.ndarray | None]]:
+    return [
+        (numbered_image_name(index), path, bgr)
+        for index, (_, path, bgr) in enumerate(items, start=1)
+    ]
+
+
 def collect_image_paths(
     *,
     image_paths: list[str] | None = None,

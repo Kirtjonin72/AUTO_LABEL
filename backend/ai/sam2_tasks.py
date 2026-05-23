@@ -88,6 +88,35 @@ def segment_from_grid(
     return segments
 
 
+def segment_from_points(
+    handle: Sam2ModelHandle,
+    image_rgb: np.ndarray,
+    points_xy: list[tuple[float, float]],
+    labels: list[int],
+) -> np.ndarray:
+    if not points_xy:
+        raise ValueError("At least one point is required")
+
+    predictor = handle.predictor
+    assert predictor is not None
+
+    _predictor_set_image(predictor, image_rgb)
+    coords = np.array(points_xy, dtype=np.float32)
+    point_labels = np.array(labels, dtype=np.int32)
+
+    with torch.inference_mode():
+        masks, scores, _ = predictor.predict(
+            point_coords=coords,
+            point_labels=point_labels,
+            multimask_output=len(points_xy) == 1,
+        )
+
+    if masks.ndim == 4:
+        masks = masks.squeeze(1)
+    best_idx = int(np.argmax(scores))
+    return (masks[best_idx] > 0).astype(np.uint8)
+
+
 def automatic_masks(
     handle: Sam2ModelHandle,
     image_rgb: np.ndarray,

@@ -17,16 +17,27 @@ class PolygonAnnotation:
 
 def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> list[PolygonAnnotation]:
     binary = (mask > 0).astype(np.uint8)
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, hierarchy = cv2.findContours(binary, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None or not contours:
+        return []
+
+    hierarchy = hierarchy[0]
     polygons: list[PolygonAnnotation] = []
-    for contour in contours:
-        area = float(cv2.contourArea(contour))
+    for index, contour in enumerate(contours):
+        area = abs(float(cv2.contourArea(contour)))
         if area < min_area:
             continue
+
+        points = contour.reshape(-1, 2)
+        # Holes use opposite winding so raster + even-odd render subtract them.
+        if hierarchy[index][3] >= 0:
+            points = points[::-1]
+
+        flat = points.astype(float).flatten().tolist()
         x, y, w, h = cv2.boundingRect(contour)
         polygons.append(
             PolygonAnnotation(
-                segmentation=contour.flatten().astype(float).tolist(),
+                segmentation=flat,
                 bbox=(float(x), float(y), float(w), float(h)),
                 area=area,
             )

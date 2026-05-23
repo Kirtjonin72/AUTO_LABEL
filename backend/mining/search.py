@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator
 
 import httpx
@@ -12,6 +13,7 @@ from backend.mining.types import ImageCandidate
 logger = logging.getLogger(__name__)
 
 BING_IMAGE_SEARCH_URL = "https://api.bing.microsoft.com/v7.0/images/search"
+SEARCH_TIMEOUT_SECONDS = 45.0
 
 
 def available_search_backends() -> list[str]:
@@ -28,17 +30,45 @@ def _candidate_from_url(url: str, source: str, seen: set[str]) -> ImageCandidate
     return ImageCandidate(url=url, source=source, photo_id=str(abs(hash(url))))
 
 
-def _search_duckduckgo(query: str, batch_size: int, seen: set[str]) -> list[ImageCandidate]:
-    from duckduckgo_search import DDGS
+async def _stream_duckduckgo(
+    query: str,
+    batch_size: int,
+    seen: set[str],
+) -> AsyncIterator[ImageCandidate]:
+    """Yield DuckDuckGo image hits as they arrive instead of waiting for a full batch."""
+    loop = asyncio.get_running_loop()
+    out: asyncio.Queue[ImageCandidate | BaseException | None] = asyncio.Queue()
 
-    found: list[ImageCandidate] = []
-    with DDGS() as ddgs:
-        for item in ddgs.images(query, max_results=batch_size, safesearch="off"):
-            url = str(item.get("image") or item.get("thumbnail") or "")
-            candidate = _candidate_from_url(url, "duckduckgo", seen)
-            if candidate is not None:
-                found.append(candidate)
-    return found
+    def worker() -> None:
+        try:
+            from ddgs import DDGS
+
+            with DDGS() as ddgs:
+                for item in ddgs.images(query, max_results=batch_size, safesearch="off"):
+                    url = str(item.get("image") or item.get("thumbnail") or "")
+                    candidate = _candidate_from_url(url, "duckduckgo", seen)
+                    if candidate is not None:
+                        loop.call_soon_threadsafe(out.put_nowait, candidate)
+        except BaseException as exc:
+            loop.call_soon_threadsafe(out.put_nowait, exc)
+        finally:
+            loop.call_soon_threadsafe(out.put_nowait, None)
+
+    thread = threading.Thread(target=worker, daemon=True, name="ddg-search")
+    thread.start()
+
+    while True:
+        try:
+            item = await asyncio.wait_for(out.get(), timeout=SEARCH_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("DuckDuckGo search timed out for query=%r", query)
+            return
+
+        if item is None:
+            return
+        if isinstance(item, BaseException):
+            raise item
+        yield item
 
 
 async def _search_bing(
@@ -84,16 +114,14 @@ async def stream_image_candidates(
             if stop_event.is_set():
                 return
 
-            merged: list[ImageCandidate] = []
+            batch_found = 0
             if "duckduckgo" in active:
                 try:
-                    ddg_batch = await asyncio.to_thread(
-                        _search_duckduckgo,
-                        query,
-                        batch_size,
-                        seen,
-                    )
-                    merged.extend(ddg_batch)
+                    async for candidate in _stream_duckduckgo(query, batch_size, seen):
+                        if stop_event.is_set():
+                            return
+                        batch_found += 1
+                        yield candidate
                 except Exception as exc:
                     logger.warning("DuckDuckGo search failed: %s", exc)
 
@@ -106,14 +134,18 @@ async def stream_image_candidates(
                         batch_size=batch_size,
                         seen=seen,
                     )
-                    merged.extend(bing_batch)
+                    for candidate in bing_batch:
+                        if stop_event.is_set():
+                            return
+                        batch_found += 1
+                        yield candidate
                 except Exception as exc:
                     logger.warning("Bing image search failed: %s", exc)
 
-            if not merged:
-                return
-
-            for candidate in merged:
-                if stop_event.is_set():
-                    return
-                yield candidate
+            if batch_found == 0:
+                logger.warning(
+                    "Search batch %s returned no candidates for query=%r",
+                    batch_index,
+                    query,
+                )
+                continue

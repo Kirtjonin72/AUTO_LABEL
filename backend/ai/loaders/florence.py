@@ -4,7 +4,7 @@ import logging
 from typing import Any
 
 import torch
-from transformers import AutoModelForCausalLM, AutoProcessor
+from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
 from backend.ai.registry import FLORENCE_MODELS, FlorenceSpec
 
@@ -24,13 +24,9 @@ class FlorenceModelHandle:
             return
 
         logger.info("Loading Florence-2: %s", self.spec.hf_model_id)
-        self.processor = AutoProcessor.from_pretrained(
+        self.processor = AutoProcessor.from_pretrained(self.spec.hf_model_id)
+        self.model = Florence2ForConditionalGeneration.from_pretrained(
             self.spec.hf_model_id,
-            trust_remote_code=True,
-        )
-        self.model = AutoModelForCausalLM.from_pretrained(
-            self.spec.hf_model_id,
-            trust_remote_code=True,
             torch_dtype=self.dtype,
         ).to(self.device)
         self.model.eval()

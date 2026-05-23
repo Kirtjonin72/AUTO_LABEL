@@ -46,13 +46,26 @@ Build a brand-new, fully asynchronous `agent_service.py` component:
 #### PHASE 4: FLUTTER DESKTOP FOUNDATION & PROCESS MANAGEMENT
 1. Initialize a clean, modular Flutter Desktop project using native state management (Provider or BLoC).
 2. Build a native OS process manager in Dart: When Flutter boots, it must execute the new Python backend as a hidden background sidecar process and safely terminate it upon application closure.
-3. **UI Engine Configurators:** Build dropdowns and toggles allowing the user to select the `detection_model` (Florence-2 variant), `segmentation_model` (SAM 2 variant / None), enter the mandatory `N` count field, and type the dataset prompt before executing an automated run.
+3. **Three independent workspaces** (NavigationRail): the app is split into separate sections that do not depend on each other:
+   - **Create Dataset:** Engine config (Florence-2 / SAM 2), mining agent prompt, target `N`, output folder, and run progress. When the agent finishes, optionally open the result in the Editor.
+   - **Segmentation:** Standalone labeling workspace. The user browses any local folder; the backend loads images from `images/` (or the folder root) and labels from `annotations.json` and/or `labels/*.txt` (YOLO). Images without labels can be annotated manually with **SAM point prompts** (click object → SAM 2 mask) or eraser to delete masks.
+   - **Tools:** Utilities such as COCO ↔ YOLO converters, dataset merge/split, and batch rename (implemented incrementally).
+4. **UI Engine Configurators (Create Dataset):** Dropdowns for `detection_model`, `segmentation_model`, pipeline mode, `N`, and dataset prompt before running the automated agent.
 
 #### PHASE 5: HARDWARE-ACCELERATED NATIVE CANVAS (EDITING SUITE)
 Build a state-of-the-art interactive labeling editor in Flutter from scratch (replacing the legacy Matplotlib layout entirely):
 1. Create a specialized Flutter view using `CustomPainter` and `GestureDetector`.
-2. **Zero-Lag Overlay:** Render the image textures directly on the GPU, painting the AI-predicted bounding boxes or high-vertex polygons using native `Path` drawing.
-3. **Human-in-the-Loop Tweaking:** Allow the user to zoom, pan, select individual vertices of a polygon, and drag them to adjust boundaries manually at +60 FPS. Changes must be emitted back via WebSockets to update the centralized Python COCO/YOLO database structure.
+2. **Zero-Lag Overlay:** Render the image textures directly on the GPU, painting AI-predicted bounding boxes or high-vertex polygons using native `Path` drawing.
+3. **Folder-first workflow:** The editor does not require running the agent first. `load_dataset` scans the chosen folder, imports YOLO labels if `annotations.json` is missing, and exposes every image for review.
+4. **Human-in-the-Loop Tweaking (EASY_LABEL parity):** Match the legacy editor interaction model:
+   - **Bbox mode** vs **segmentation mode** (inferred from polygon presence).
+   - Left drag draws boxes; **E** toggles eraser (click to delete label under cursor).
+   - **1–9** hotkeys select active class; **A/D** or arrows navigate with wrap.
+   - **Middle mouse** pan, **wheel** zoom (~1.12×), dark Label Studio theme.
+   - **Ctrl+Z / Ctrl+Y** undo/redo, **M** clears current image labels.
+   - Clean polygon overlay (no vertex handles cluttering SAM masks).
+5. **Empty-label support:** Images with no annotations still appear in the canvas so the user can label them from scratch.
+6. **Coherent annotation modes:** The editor locks to **detection (bbox)** or **segmentation (mask)** based on `annotations.json` metadata and existing labels. Detection datasets only draw/view boxes; segmentation datasets only draw/view polygon masks (brush tool), never mixing shapes.
 
 ---
 
@@ -61,4 +74,11 @@ Optimize WebSocket communication to minimize latency:
 - **Commands:** Flutter sends local system string paths (preventing raw image byte transfer over sockets). Python reads paths directly using OpenCV.
 - **Coordinates Payload:** Python sends minimal flat JSON point loops: `[x1, y1, x2, y2, ...]` normalized to image dimensions.
 
-Let's begin by generating the brand-new Python backend folder layout, the local WebSocket server initialization, and the modular `AIEngineFactory` class for Phase 1. Keep it minimal, modular, and extremely clean. If you have any doubts before starting, apply the 90% Confidence Rule now.
+### DATASET FOLDER LAYOUT (Editor & Agent output)
+```
+dataset_folder/
+├── images/0001.jpg ...
+├── labels/0001.txt ...      # YOLO (optional if annotations.json exists)
+└── annotations.json         # COCO-style master store (created on first load or by agent)
+```
+The Editor accepts any folder that contains images (in `images/` or at root). Labels are optional; missing labels mean manual annotation mode.
