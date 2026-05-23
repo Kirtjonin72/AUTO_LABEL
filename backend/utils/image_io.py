@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"})
+
+
+def list_sorted_images(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    files = [
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in _IMAGE_EXTENSIONS
+    ]
+    return sorted(files, key=lambda p: p.name.lower())
+
+
+def extract_video_frames(video_path: Path, frame_stride: int = 1) -> list[tuple[str, np.ndarray]]:
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Cannot open video: {video_path}")
+
+    stride = max(1, frame_stride)
+    frames: list[tuple[str, np.ndarray]] = []
+    index = 0
+
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if index % stride == 0:
+            name = f"frame_{index:06d}.jpg"
+            frames.append((name, frame))
+        index += 1
+
+    cap.release()
+    return frames
+
+
+def collect_image_paths(
+    *,
+    image_paths: list[str] | None = None,
+    folder_path: str | None = None,
+    video_path: str | None = None,
+    frame_stride: int = 1,
+) -> list[tuple[str, Path | None, np.ndarray | None]]:
+    """
+    Returns tuples of (file_name, source_path, preloaded_bgr_or_none).
+    Video frames are preloaded; file paths defer loading.
+    """
+    if video_path:
+        loaded = extract_video_frames(Path(video_path), frame_stride)
+        return [(name, None, bgr) for name, bgr in loaded]
+
+    paths: list[Path] = []
+    if folder_path:
+        paths.extend(list_sorted_images(Path(folder_path)))
+    if image_paths:
+        paths.extend(Path(p) for p in image_paths)
+
+    seen: set[str] = set()
+    out: list[tuple[str, Path | None, np.ndarray | None]] = []
+    for path in paths:
+        key = str(path.resolve())
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        out.append((path.name, path, None))
+    return out
+
+
+def load_bgr_image(path: Path) -> np.ndarray:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise FileNotFoundError(f"Cannot read image: {path}")
+    return image
+
+
+def load_rgb_image(path: Path | None, bgr: np.ndarray | None = None) -> np.ndarray:
+    if bgr is not None:
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    assert path is not None
+    bgr_image = load_bgr_image(path)
+    return cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
