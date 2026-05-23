@@ -1,4 +1,4 @@
-# PRODUCT REQUIREMENTS DOCUMENT (PRD) FOR CURSOR AI
+
 ## Project: High-Performance Local Auto-Labeling Desktop App (Flutter + Python)
 ## Approach: 100% GREENFIELD DEVELOPMENT (Building completely from scratch)
 
@@ -35,13 +35,13 @@ Create a clean execution service that ingests local file paths and routing param
 - **Semantic & Panoptic Segmentation:** Computes automatic grid masks via SAM 2, queries Florence-2 to classify segments into categories, and applies a native pixel conflict matrix where instances overwrite semantic backgrounds.
 *Note: Refer to the legacy `video_to_coco.py` and `coco_to_yolo.py` files only to replicate the frame extraction loops and export formats, but write the new logic in clean, async Python.*
 
-#### PHASE 3: THE ONE-PROMPT DATASET GENERATOR (THE AGENT)
-Create an asynchronous Orchestrator Class `SinglePromptAgent` inside `agent_service.py` that handles the payload `{"prompt": string, "total_images": int, "engine_config": dict}`:
-1. **Mandatory Constraint Integration:** The pipeline must enforce a strict numeric input `N` for the exact number of images to download.
-2. **Strict Mining Loop:** - Triggers parallel asynchronous downloads from free public image APIs (Pexels/Unsplash).
-   - Every downloaded image is instantly sent to **Florence-2** for a swift local zero-shot verification filter (e.g., VQA task: Checking if the target object exists).
-   - **The Guardrail:** If an image passes, the verified counter increments. The downloading loop must dynamically terminate **the exact moment the verified counter hits the mandatory N requested images**. All unverified images are instantly purged from the disk.
-3. **Hands-Free Processing:** Once exactly N images are verified, the agent automatically feeds them into the Phase 2 Florence-2 + SAM 2 pipeline using the text prompt as the labeling class. It streams real-time status telemetry frames (e.g., `{"status": "mining", "current": 12, "target": 50}`) back to Flutter.
+#### PHASE 3: THE GLOBAL INTERNET MINING AGENT & GUARDRAIL FILTER (OPEN-WEB PIPELINE)
+Build a brand-new, fully asynchronous `agent_service.py` component:
+1. **Global Image Search Scraper:** The agent must utilize a lightweight internet search module (like `duckduckgo_search` or a dedicated Bing Image Search client). It must accept the user's raw text prompt and the mandatory target image count `N`.
+2. **Asynchronous Stream Downloader:** Based on the extracted web URLs, the backend must launch an asynchronous pooling mechanism to download image files directly into a local temporary cache directory, handling broken links and timeouts gracefully.
+3. **Strict Guardrail Filtering (Microsoft Florence-2):** Because the open web introduces massive visual noise (logos, unrelated graphics, corrupt files), every single downloaded image must be immediately evaluated by a local **Florence-2** instance (using VQA or Captioning tasks) to verify the target object's presence.
+4. **The Strict N-Counter Target:** A local project counter increments only when Florence-2 marks an asset as "verified". The downloader loop must kill all active scraping threads and terminate **the exact microsecond the verified counter equals N**. All unverified cache images must be instantly deleted from local storage.
+5. **Hands-Free AI Handover:** Once exactly N clean images are cached, the agent bypasses the GUI and pushes the batch straight into the **SAM 2** factory pipeline to compute the requested local masks (Instance, Semantic, or Panoptic).
 
 #### PHASE 4: FLUTTER DESKTOP FOUNDATION & PROCESS MANAGEMENT
 1. Initialize a clean, modular Flutter Desktop project using native state management (Provider or BLoC).

@@ -12,6 +12,7 @@ from backend.ai.loaders.florence import FlorenceModelHandle
 TASK_PHRASE_GROUNDING = "<CAPTION_TO_PHRASE_GROUNDING>"
 TASK_OPEN_VOCAB = "<OPEN_VOCABULARY_DETECTION>"
 TASK_REGION_CATEGORY = "<REGION_TO_CATEGORY>"
+TASK_CAPTION = "<CAPTION>"
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,21 @@ def vqa_yes_no(handle: FlorenceModelHandle, image: Image.Image, question: str) -
         answer = str(result)
     normalized = answer.strip().lower()
     return normalized.startswith("yes") or normalized in {"si", "sí", "true", "1"}
+
+
+def generate_caption(handle: FlorenceModelHandle, image: Image.Image) -> str:
+    result = _run_task(handle, image, TASK_CAPTION)
+    if isinstance(result, dict):
+        return str(result.get(TASK_CAPTION) or result.get("caption") or "").strip()
+    return str(result).strip()
+
+
+def caption_matches_prompt(caption: str, prompt: str) -> bool:
+    caption_l = caption.lower()
+    tokens = [token.strip().lower() for token in prompt.split() if len(token.strip()) >= 3]
+    if not tokens:
+        return False
+    return any(token in caption_l for token in tokens)
 
 
 def numpy_rgb_to_pil(image_rgb: np.ndarray) -> Image.Image:

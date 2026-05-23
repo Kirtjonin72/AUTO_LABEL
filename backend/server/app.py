@@ -8,21 +8,23 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from backend.ai.factory import AIEngineFactory
 from backend.config import HOST, PORT
+from backend.services.agent_service import SinglePromptAgent
 from backend.services.pipeline_service import PipelineService
 
 logger = logging.getLogger(__name__)
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="AUTOLABEL Backend", version="0.2.0")
+    app = FastAPI(title="AUTOLABEL Backend", version="0.3.0")
     factory = AIEngineFactory()
     pipeline_service = PipelineService(factory)
+    agent = SinglePromptAgent(factory, pipeline_service)
 
     @app.get("/")
     async def root() -> dict[str, Any]:
         return {
             "name": "AUTOLABEL Backend",
-            "version": "0.2.0",
+            "version": "0.3.0",
             "endpoints": {
                 "health": "/health",
                 "websocket": f"ws://{HOST}:{PORT}/ws",
@@ -41,7 +43,7 @@ def create_app() -> FastAPI:
         try:
             while True:
                 raw = await websocket.receive_text()
-                streamed = await _dispatch(factory, pipeline_service, raw, websocket)
+                streamed = await _dispatch(factory, pipeline_service, agent, raw, websocket)
                 if streamed is not None:
                     await websocket.send_text(json.dumps(streamed))
         except WebSocketDisconnect:
@@ -55,6 +57,7 @@ def create_app() -> FastAPI:
 async def _dispatch(
     factory: AIEngineFactory,
     pipeline_service: PipelineService,
+    agent: SinglePromptAgent,
     raw: str,
     websocket: WebSocket,
 ) -> dict[str, Any] | None:
@@ -90,6 +93,11 @@ async def _dispatch(
 
     if command == "run_pipeline":
         async for event in pipeline_service.run(payload):
+            await websocket.send_text(json.dumps(event))
+        return None
+
+    if command == "run_agent":
+        async for event in agent.run(payload):
             await websocket.send_text(json.dumps(event))
         return None
 
