@@ -1,0 +1,12 @@
+# PyTorch (CUDA 12.6) — instalar ANTES que el resto:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+#
+# Luego:
+#   pip install -r requirements.txt
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+transformers>=4.44.0
+opencv-python>=4.10.0
+numpy>=1.26.0
+sam-2 @ https://github.com/facebookresearch/sam2/archive/refs/heads/main.zip

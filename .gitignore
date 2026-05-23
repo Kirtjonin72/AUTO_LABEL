@@ -1,0 +1,7 @@
+backend/.venv/
+backend/checkpoints/
+checkpoints/
+__pycache__/
+*.py[cod]
+*.part
+.env
