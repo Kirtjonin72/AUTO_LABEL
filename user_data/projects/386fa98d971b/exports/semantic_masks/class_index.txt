@@ -1,0 +1,6 @@
+# train_index  category_id  class_name
+0  0  __background__
+1  1  object
+
+# Open *_preview.png to inspect masks visually.
+# *.png (without _preview) stores train indices for ML (0=background).

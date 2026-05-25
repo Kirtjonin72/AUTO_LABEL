@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from backend.ai.factory import AIEngineFactory
-from backend.export.yolo import export_coco_to_yolo_labels
+from backend.export.dispatcher import export_dataset
 from backend.services.annotation_mode import set_annotation_mode
 from backend.pipelines.detection import run_detection_pipeline
 from backend.pipelines.instance import run_instance_pipeline
 from backend.pipelines.panoptic import run_panoptic_pipeline
 from backend.pipelines.semantic import run_semantic_pipeline
-from backend.services.types import PipelineRequest
+from backend.services.project_storage import purge_stray_annotations
 from backend.utils.image_io import collect_image_paths, with_numbered_names
 
 logger = logging.getLogger(__name__)
@@ -41,14 +41,14 @@ class PipelineService:
             return
 
         try:
-            items = with_numbered_names(
-                collect_image_paths(
-                    image_paths=request.image_paths,
-                    folder_path=request.folder_path,
-                    video_path=request.video_path,
-                    frame_stride=request.frame_stride,
-                )
+            items = collect_image_paths(
+                image_paths=request.image_paths,
+                folder_path=request.folder_path,
+                video_path=request.video_path,
+                frame_stride=request.frame_stride,
             )
+            if not request.in_place:
+                items = with_numbered_names(items)
         except Exception as exc:
             yield {"type": "error", "message": str(exc)}
             return
@@ -68,12 +68,19 @@ class PipelineService:
 
         output_dir = Path(request.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / "images").mkdir(parents=True, exist_ok=True)
-        if "yolo" in request.export_formats:
-            (output_dir / "labels").mkdir(parents=True, exist_ok=True)
+        if not request.in_place:
+            (output_dir / "images").mkdir(parents=True, exist_ok=True)
         preview_all: list[dict[str, Any]] = []
         dataset_builder = None
-        ann_path = output_dir / "annotations.json"
+        ann_path = (
+            Path(request.annotations_path)
+            if request.annotations_path
+            else output_dir / "annotations.json"
+        )
+        if ann_path.is_file():
+            from backend.export.coco_builder import CocoBuilder
+
+            dataset_builder = CocoBuilder.from_file(ann_path)
 
         for index, item in enumerate(items, start=1):
             file_name = item[0]
@@ -104,20 +111,26 @@ class PipelineService:
             yield {"type": "error", "message": "Pipeline produced no dataset output"}
             return
 
-        export_summary: dict[str, Any] = {"coco_path": str(ann_path)}
-        if "yolo" in request.export_formats:
-            labels_dir = output_dir / "labels"
-            files, lines, class_names = await asyncio.to_thread(
-                export_coco_to_yolo_labels,
-                dataset_builder.data,
-                labels_dir,
-            )
-            export_summary["yolo"] = {
-                "labels_dir": str(labels_dir),
-                "files_written": files,
-                "annotation_lines": lines,
-                "class_names": class_names,
-            }
+        export_summary = await asyncio.to_thread(
+            export_dataset,
+            dataset_builder.data,
+            output_dir,
+            request.export_formats,
+            pipeline_mode=request.pipeline_mode,
+        )
+        dataset_builder.data.setdefault("info", {})["export_formats"] = export_summary.get(
+            "formats", request.export_formats
+        )
+        await asyncio.to_thread(dataset_builder.save, ann_path)
+        export_summary["coco_master"] = str(ann_path)
+        if request.project_id:
+            from backend.services.project_service import ProjectService
+
+            paths = ProjectService().dataset_paths(request.project_id)
+            removed = await asyncio.to_thread(purge_stray_annotations, paths)
+            if removed:
+                export_summary["removed_stray_annotations"] = removed
+            export_summary["project_id"] = request.project_id
 
         yield {
             "type": "pipeline_result",
@@ -126,4 +139,5 @@ class PipelineService:
             "images_processed": total,
             "export": export_summary,
             "preview": preview_all,
+            "project_id": request.project_id,
         }

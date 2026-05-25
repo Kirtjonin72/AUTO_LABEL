@@ -1,0 +1,137 @@
+{
+  "images": [
+    {
+      "id": 1,
+      "file_name": "0001.jpg",
+      "width": 1280,
+      "height": 1112
+    },
+    {
+      "id": 2,
+      "file_name": "0002.jpg",
+      "width": 1920,
+      "height": 1920
+    },
+    {
+      "id": 3,
+      "file_name": "0003.jpg",
+      "width": 2000,
+      "height": 1121
+    },
+    {
+      "id": 4,
+      "file_name": "0004.jpg",
+      "width": 2560,
+      "height": 1600
+    },
+    {
+      "id": 5,
+      "file_name": "0005.jpg",
+      "width": 1200,
+      "height": 1200
+    },
+    {
+      "id": 6,
+      "file_name": "0006.jpg",
+      "width": 992,
+      "height": 556
+    },
+    {
+      "id": 7,
+      "file_name": "0007.jpg",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 8,
+      "file_name": "0008.jpg",
+      "width": 2048,
+      "height": 1187
+    },
+    {
+      "id": 9,
+      "file_name": "0009.jpg",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "id": 10,
+      "file_name": "0010.jpg",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 11,
+      "file_name": "0011.jpg",
+      "width": 3840,
+      "height": 2560
+    },
+    {
+      "id": 12,
+      "file_name": "0012.jpg",
+      "width": 2560,
+      "height": 1739
+    },
+    {
+      "id": 13,
+      "file_name": "0013.jpg",
+      "width": 626,
+      "height": 351
+    },
+    {
+      "id": 14,
+      "file_name": "0014.jpg",
+      "width": 2048,
+      "height": 2048
+    },
+    {
+      "id": 15,
+      "file_name": "0015.jpg",
+      "width": 1200,
+      "height": 1200
+    },
+    {
+      "id": 16,
+      "file_name": "0016.jpg",
+      "width": 5120,
+      "height": 2880
+    },
+    {
+      "id": 17,
+      "file_name": "0017.jpg",
+      "width": 1920,
+      "height": 1200
+    },
+    {
+      "id": 18,
+      "file_name": "0018.jpg",
+      "width": 1080,
+      "height": 1080
+    },
+    {
+      "id": 19,
+      "file_name": "0019.jpg",
+      "width": 1560,
+      "height": 1170
+    },
+    {
+      "id": 20,
+      "file_name": "0020.jpg",
+      "width": 2000,
+      "height": 2000
+    }
+  ],
+  "annotations": [],
+  "categories": [
+    {
+      "id": 1,
+      "name": "object"
+    }
+  ],
+  "info": {
+    "export_formats": [
+      "yolo"
+    ],
+    "annotation_mode": "segmentation"
+  }
+}

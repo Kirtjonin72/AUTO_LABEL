@@ -6,7 +6,6 @@ import numpy as np
 import torch
 
 from backend.ai.loaders.sam2 import Sam2ModelHandle
-from backend.ai.masks import build_grid_points
 
 
 @dataclass(frozen=True)
@@ -14,10 +13,7 @@ class SegmentMask:
     mask: np.ndarray
     score: float
     bbox_xyxy: tuple[float, float, float, float]
-
-
-def _predictor_set_image(predictor, image_rgb: np.ndarray) -> None:
-    predictor.set_image(image_rgb)
+    label: str | None = None
 
 
 def segment_from_boxes(
@@ -31,10 +27,10 @@ def segment_from_boxes(
     predictor = handle.predictor
     assert predictor is not None
 
-    _predictor_set_image(predictor, image_rgb)
+    predictor.set_image(image_rgb)
     box_array = np.array(boxes_xyxy, dtype=np.float32)
     with torch.inference_mode():
-        masks, scores, _ = predictor.predict(
+        masks, _, _ = predictor.predict(
             point_coords=None,
             point_labels=None,
             box=box_array,
@@ -44,48 +40,6 @@ def segment_from_boxes(
     if masks.ndim == 4:
         masks = masks.squeeze(1)
     return [(masks[i] > 0).astype(np.uint8) for i in range(masks.shape[0])]
-
-
-def segment_from_grid(
-    handle: Sam2ModelHandle,
-    image_rgb: np.ndarray,
-    grid_size: int = 4,
-) -> list[SegmentMask]:
-    predictor = handle.predictor
-    assert predictor is not None
-
-    h, w = image_rgb.shape[:2]
-    grid = build_grid_points(w, h, grid_size)
-    point_coords = grid[:, :2]
-    point_labels = grid[:, 1]
-
-    _predictor_set_image(predictor, image_rgb)
-    segments: list[SegmentMask] = []
-    seen: set[tuple[int, ...]] = set()
-
-    with torch.inference_mode():
-        for coord, label in zip(point_coords, point_labels):
-            masks, scores, _ = predictor.predict(
-                point_coords=coord.reshape(1, 2),
-                point_labels=np.array([label], dtype=np.int32),
-                multimask_output=True,
-            )
-            best_idx = int(np.argmax(scores))
-            mask = (masks[best_idx] > 0).astype(np.uint8)
-            signature = tuple(np.where(mask > 0)[0][:32].tolist())
-            if not mask.any() or signature in seen:
-                continue
-            seen.add(signature)
-            ys, xs = np.where(mask > 0)
-            bbox = (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
-            segments.append(
-                SegmentMask(
-                    mask=mask,
-                    score=float(scores[best_idx]),
-                    bbox_xyxy=bbox,
-                )
-            )
-    return segments
 
 
 def segment_from_points(
@@ -100,7 +54,7 @@ def segment_from_points(
     predictor = handle.predictor
     assert predictor is not None
 
-    _predictor_set_image(predictor, image_rgb)
+    predictor.set_image(image_rgb)
     coords = np.array(points_xy, dtype=np.float32)
     point_labels = np.array(labels, dtype=np.int32)
 

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from backend.ai.factory import AIEngineFactory
+from backend.ai.segmentation_tasks import preload_segmentation_model
 from backend.config import MINING_CONCURRENCY, MINING_MAX_SEARCH_BATCHES
 from backend.mining.downloader import download_image, purge_directory, purge_file
 from backend.mining.search import available_search_backends, stream_image_candidates
@@ -33,7 +34,9 @@ class AgentRequest:
     label_images: bool = False
     engine_config: dict[str, Any] = field(default_factory=dict)
     pipeline_mode: PipelineMode = "instance"
-    export_formats: list[str] = field(default_factory=lambda: ["coco", "yolo"])
+    things_prompt: str = ""
+    stuff_prompt: str = ""
+    export_formats: list[str] = field(default_factory=lambda: ["yolo"])
     search_backends: list[str] = field(default_factory=list)
     concurrency: int = MINING_CONCURRENCY
 
@@ -54,7 +57,9 @@ class AgentRequest:
             label_images=bool(payload.get("label_images", False)),
             engine_config=dict(payload.get("engine_config") or {}),
             pipeline_mode=payload.get("pipeline_mode", "instance"),
-            export_formats=list(payload.get("export_formats") or ["coco", "yolo"]),
+            things_prompt=str(payload.get("things_prompt", "")).strip(),
+            stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
+            export_formats=list(payload.get("export_formats") or ["yolo"]),
             search_backends=list(payload.get("search_backends") or []),
             concurrency=max(1, int(payload.get("concurrency", MINING_CONCURRENCY))),
         )
@@ -98,7 +103,7 @@ class _VerifiedCounter:
 
 
 class GlobalMiningAgent:
-    """Open-web image miner with Florence-2 guardrail and SAM 2 handover."""
+    """Open-web image miner with Florence-2 guardrail and optional SAM segmentation."""
 
     def __init__(self, factory: AIEngineFactory, pipeline_service: PipelineService) -> None:
         self._factory = factory
@@ -161,32 +166,33 @@ class GlobalMiningAgent:
             return
 
         if request.label_images and self._factory.config.segmentation_model:
+            sam_model = self._factory.config.segmentation_model
             yield {
                 "type": "agent_progress",
                 "status": "loading_models",
                 "current": 0,
                 "target": request.total_images,
                 "phase": "mining",
-                "detail": "Loading SAM 2 into VRAM...",
+                "detail": f"Loading {sam_model} into VRAM...",
             }
-            sam2_wait_seconds = 0
-            sam2_task = asyncio.create_task(asyncio.to_thread(self._factory.get_sam2))
+            sam_wait_seconds = 0
+            sam_task = asyncio.create_task(asyncio.to_thread(preload_segmentation_model, self._factory))
             try:
-                while not sam2_task.done():
+                while not sam_task.done():
                     await asyncio.sleep(3)
-                    sam2_wait_seconds += 3
+                    sam_wait_seconds += 3
                     yield {
                         "type": "agent_progress",
                         "status": "loading_models",
                         "current": 0,
                         "target": request.total_images,
                         "phase": "mining",
-                        "detail": f"Loading SAM 2 into VRAM ({sam2_wait_seconds}s elapsed)...",
+                        "detail": f"Loading {sam_model} into VRAM ({sam_wait_seconds}s elapsed)...",
                     }
-                await sam2_task
+                await sam_task
             except Exception as exc:
-                logger.exception("SAM 2 preload failed")
-                yield {"type": "error", "message": f"Failed to load SAM 2: {exc}"}
+                logger.exception("Segmentation model preload failed")
+                yield {"type": "error", "message": f"Failed to load {sam_model}: {exc}"}
                 return
 
         yield {
@@ -263,12 +269,14 @@ class GlobalMiningAgent:
         pipeline_payload = {
             "pipeline_mode": request.pipeline_mode,
             "prompt": request.prompt,
-            "classes": [{"id": 1, "name": request.prompt}],
             "output_dir": str(output_dir),
             "image_paths": [str(path) for path in verified_paths],
             "export_formats": request.export_formats,
             "engine_config": request.engine_config,
         }
+        if request.pipeline_mode == "panoptic":
+            pipeline_payload["things_prompt"] = request.things_prompt
+            pipeline_payload["stuff_prompt"] = request.stuff_prompt
 
         async for event in self._pipeline_service.run(pipeline_payload):
             if event.get("type") == "pipeline_progress":
@@ -458,7 +466,3 @@ class GlobalMiningAgent:
 
         await progress_events.put(None)
         return counter.paths, scanned
-
-
-# Backward-compatible alias for existing WebSocket wiring.
-SinglePromptAgent = GlobalMiningAgent

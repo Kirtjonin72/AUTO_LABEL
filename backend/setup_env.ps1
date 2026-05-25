@@ -30,8 +30,23 @@ print('cuda_available', torch.cuda.is_available())
 if torch.cuda.is_available():
     print('gpu', torch.cuda.get_device_name(0))
 import sam2
+import sam3
 print('sam2', sam2.__file__)
+print('sam3', sam3.__file__)
 "@
+
+$EnvFile = Join-Path $Root ".env"
+$Checkpoint = Join-Path $Root "checkpoints\sam3.1_multiplex.pt"
+if ((Test-Path $EnvFile) -and -not (Test-Path $Checkpoint)) {
+    Write-Host ""
+    Write-Host "Descargando checkpoint SAM 3.1 (solo build; requiere HF_TOKEN en .env) ..."
+    & (Join-Path $Venv "Scripts\python.exe") (Join-Path $PSScriptRoot "download_sam3_checkpoint.py")
+} elseif (-not (Test-Path $Checkpoint)) {
+    Write-Host ""
+    Write-Host "AVISO: No hay checkpoint SAM 3.1 en checkpoints\."
+    Write-Host "  Para empaquetar la app: pon HF_TOKEN en .env y vuelve a ejecutar setup_env.ps1"
+    Write-Host "  o ejecuta: python backend/download_sam3_checkpoint.py"
+}
 
 Write-Host ""
 Write-Host "Listo. Activa con:"

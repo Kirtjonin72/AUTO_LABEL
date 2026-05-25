@@ -31,7 +31,7 @@ class Sam2ModelHandle:
         checkpoint = _ensure_checkpoint(self.spec)
         config_path = sam2_config_path(self.spec)
 
-        logger.info("Loading SAM 2: %s", self.spec.id)
+        logger.info("Loading SAM 2.1: %s", self.spec.id)
         model = build_sam2(str(config_path), str(checkpoint), device=self.device)
         self.predictor = SAM2ImagePredictor(model)
 
@@ -44,7 +44,7 @@ def _ensure_checkpoint(spec: Sam2Spec) -> Path:
     if dest.is_file() and dest.stat().st_size >= _MIN_CKPT_BYTES:
         return dest
 
-    logger.info("Downloading SAM 2 checkpoint: %s", spec.checkpoint_file)
+    logger.info("Downloading SAM 2.1 checkpoint: %s", spec.checkpoint_file)
     tmp = dest.with_suffix(dest.suffix + ".part")
     urllib.request.urlretrieve(sam2_download_url(spec), tmp)
     tmp.replace(dest)

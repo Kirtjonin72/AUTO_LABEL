@@ -37,6 +37,31 @@ def _coco_bbox_to_yolo_line(bbox: list[float], img_w: int, img_h: int, class_idx
     return f"{class_idx} {x_c:.6f} {y_c:.6f} {nw:.6f} {nh:.6f}"
 
 
+def _segmentation_to_yolo_line(
+    seg: list[Any],
+    img_w: int,
+    img_h: int,
+    class_idx: int,
+) -> str | None:
+    if not seg:
+        return None
+    polys = [seg] if isinstance(seg[0], (int, float)) else seg
+    flat: list[float] = []
+    for poly in polys:
+        if not poly:
+            continue
+        flat.extend(float(v) for v in poly)
+    if len(flat) < 6:
+        return None
+    parts = [str(class_idx)]
+    for index in range(0, len(flat) - 1, 2):
+        x = max(0.0, min(1.0, flat[index] / float(img_w)))
+        y = max(0.0, min(1.0, flat[index + 1] / float(img_h)))
+        parts.append(f"{x:.6f}")
+        parts.append(f"{y:.6f}")
+    return " ".join(parts)
+
+
 def export_coco_to_yolo_labels(
     coco: dict[str, Any],
     labels_dir: Path,
@@ -76,9 +101,14 @@ def export_coco_to_yolo_labels(
             cid = int(ann["category_id"])
             if cid not in id_to_idx:
                 continue
+            seg = ann.get("segmentation")
+            seg_line = _segmentation_to_yolo_line(seg, img_w, img_h, id_to_idx[cid]) if seg else None
+            if seg_line:
+                rows.append(seg_line)
+                lines_total += 1
+                continue
             bbox = ann.get("bbox")
             if not bbox or len(bbox) < 4:
-                seg = ann.get("segmentation")
                 if seg:
                     bb = _bbox_from_segmentation(seg)
                     if bb is None:

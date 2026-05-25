@@ -6,7 +6,15 @@ from typing import Any
 
 import torch
 
-from backend.ai.loaders import FlorenceModelHandle, Sam2ModelHandle, create_florence_handle, create_sam2_handle
+from backend.ai.loaders import (
+    FlorenceModelHandle,
+    Sam2ModelHandle,
+    Sam3ModelHandle,
+    create_florence_handle,
+    create_sam2_handle,
+    create_sam3_handle,
+)
+from backend.ai.registry import is_sam2_model, is_sam3_model, normalize_segmentation_model_id
 from backend.ai.types import EngineConfig
 from backend.config import DEFAULT_ENGINE_CONFIG
 
@@ -20,23 +28,31 @@ def _release_vram() -> None:
 
 
 class AIEngineFactory:
-    """Lazy-loads Florence-2 and SAM 2 on demand and offloads VRAM on config changes."""
+    """Lazy-loads Florence-2 and SAM 2.1 / SAM 3.1 on demand."""
 
     def __init__(self) -> None:
         self._config = EngineConfig.from_payload(DEFAULT_ENGINE_CONFIG)
         self._florence: FlorenceModelHandle | None = None
         self._sam2: Sam2ModelHandle | None = None
+        self._sam3: Sam3ModelHandle | None = None
 
     @property
     def config(self) -> EngineConfig:
         return self._config
 
     def update_config(self, payload: dict[str, Any]) -> EngineConfig:
+        if "segmentation_model" in payload:
+            payload = {
+                **payload,
+                "segmentation_model": normalize_segmentation_model_id(
+                    payload.get("segmentation_model")
+                ),
+            }
         new_config = EngineConfig.from_payload({**self._config.to_dict(), **payload})
         if new_config.detection_model != self._config.detection_model:
             self._offload_florence()
         if new_config.segmentation_model != self._config.segmentation_model:
-            self._offload_sam2()
+            self._offload_segmentation()
         self._config = new_config
         return self._config
 
@@ -58,19 +74,31 @@ class AIEngineFactory:
 
     def get_sam2(self) -> Sam2ModelHandle:
         model_id = self._config.segmentation_model
-        if not model_id:
-            raise RuntimeError("No segmentation model configured")
+        if not model_id or not is_sam2_model(model_id):
+            raise RuntimeError("SAM 2.1 is not the configured segmentation model")
 
         if self._sam2 is None or self._sam2.spec.id != model_id:
-            self._offload_sam2()
+            self._offload_segmentation()
             self._sam2 = create_sam2_handle(model_id, self._resolve_device())
 
         self._sam2.load()
         return self._sam2
 
+    def get_sam3(self) -> Sam3ModelHandle:
+        model_id = self._config.segmentation_model
+        if not model_id or not is_sam3_model(model_id):
+            raise RuntimeError("SAM 3.1 is not the configured segmentation model")
+
+        if self._sam3 is None or self._sam3.spec.id != model_id:
+            self._offload_segmentation()
+            self._sam3 = create_sam3_handle(model_id, self._resolve_device())
+
+        self._sam3.load()
+        return self._sam3
+
     def offload_all(self) -> None:
         self._offload_florence()
-        self._offload_sam2()
+        self._offload_segmentation()
 
     def status(self) -> dict[str, Any]:
         return {
@@ -78,6 +106,7 @@ class AIEngineFactory:
             "loaded": {
                 "florence": self._florence is not None and self._florence.model is not None,
                 "sam2": self._sam2 is not None and self._sam2.predictor is not None,
+                "sam3": self._sam3 is not None and self._sam3.model is not None,
             },
         }
 
@@ -95,11 +124,15 @@ class AIEngineFactory:
         self._florence = None
         _release_vram()
 
-    def _offload_sam2(self) -> None:
-        if self._sam2 is None:
-            return
-        logger.info("Offloading SAM 2 from VRAM")
-        self._sam2.unload()
-        del self._sam2
-        self._sam2 = None
+    def _offload_segmentation(self) -> None:
+        if self._sam2 is not None:
+            logger.info("Offloading SAM 2.1 from VRAM")
+            self._sam2.unload()
+            del self._sam2
+            self._sam2 = None
+        if self._sam3 is not None:
+            logger.info("Offloading SAM 3.1 from VRAM")
+            self._sam3.unload()
+            del self._sam3
+            self._sam3 = None
         _release_vram()

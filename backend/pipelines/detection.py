@@ -7,7 +7,9 @@ import cv2
 
 from backend.ai.factory import AIEngineFactory
 from backend.ai.florence_tasks import Detection, numpy_rgb_to_pil, open_vocabulary_detection, phrase_grounding
+from backend.pipelines.io import save_pipeline_image
 from backend.export.coco_builder import CocoBuilder
+from backend.pipelines.prompts import prompts_for_request
 from backend.services.types import PipelineRequest
 from backend.utils.image_io import load_bgr_image, load_rgb_image
 
@@ -15,8 +17,9 @@ from backend.utils.image_io import load_bgr_image, load_rgb_image
 def _resolve_categories(request: PipelineRequest) -> list[dict[str, Any]]:
     if request.classes:
         return [{"id": int(c["id"]), "name": str(c["name"])} for c in request.classes]
-    if request.prompt.strip():
-        return [{"id": 1, "name": request.prompt.strip()}]
+    prompts = prompts_for_request(request)
+    if prompts:
+        return [{"id": index + 1, "name": name} for index, name in enumerate(prompts)]
     raise ValueError("Provide at least one class or a prompt")
 
 
@@ -81,9 +84,8 @@ def run_detection_pipeline(
             )
 
         preview.append({"file_name": file_name, "annotations": image_preview})
-        out_image = Path(request.output_dir) / "images" / file_name
-        out_image.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(out_image), bgr)
-        saved_images.append(str(out_image))
+        saved = save_pipeline_image(request, file_name, source_path, bgr)
+        if saved:
+            saved_images.append(saved)
 
     return builder, preview, saved_images

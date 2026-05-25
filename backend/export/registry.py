@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+ExportFormat = str
+
+# Stable format IDs sent over WebSocket / stored in export_formats.
+YOLO = "yolo"
+VOC = "voc"
+SEMANTIC_PNG = "semantic_png"
+RLE = "rle"
+BINARY_MASKS = "binary_masks"
+PANOPTIC_COCO = "panoptic_coco"
+
+EXPORT_FORMAT_LABELS: dict[str, str] = {
+    YOLO: "YOLO TXT — one .txt per image (bbox or polygon seg)",
+    VOC: "Pascal VOC XML — one .xml per image with pixel bboxes",
+    SEMANTIC_PNG: "Semantic PNG — train indices + *_preview.png (visible colors)",
+    RLE: "RLE JSON — COCO-style run-length encoding in annotations_rle.json",
+    BINARY_MASKS: "Binary masks — one PNG per instance under instance_masks/",
+    PANOPTIC_COCO: "COCO Panoptic — RGB-encoded PNG + panoptic.json",
+}
+
+FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
+    "detection": [YOLO, VOC],
+    "semantic": [SEMANTIC_PNG, RLE],
+    "instance": [YOLO, BINARY_MASKS, RLE],
+    "panoptic": [PANOPTIC_COCO],
+}
+
+DEFAULT_FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
+    "detection": [YOLO],
+    "semantic": [SEMANTIC_PNG],
+    "instance": [YOLO],
+    "panoptic": [PANOPTIC_COCO],
+}
+
+FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
+    "bbox": [YOLO, VOC],
+    "segmentation": [YOLO, BINARY_MASKS, RLE, SEMANTIC_PNG],
+}
+
+DEFAULT_FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
+    "bbox": [YOLO],
+    "segmentation": [YOLO],
+}
+
+
+def normalize_export_formats(
+    formats: list[str] | None,
+    *,
+    pipeline_mode: str | None = None,
+    editor_mode: str | None = None,
+) -> list[str]:
+    allowed = allowed_formats(pipeline_mode=pipeline_mode, editor_mode=editor_mode)
+    if not formats:
+        if pipeline_mode:
+            return list(DEFAULT_FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO]))
+        if editor_mode:
+            return list(DEFAULT_FORMATS_BY_EDITOR_MODE.get(editor_mode, [YOLO]))
+        return [YOLO]
+
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for fmt in formats:
+        key = str(fmt).strip().lower()
+        if not key or key in seen:
+            continue
+        if key not in allowed:
+            continue
+        seen.add(key)
+        normalized.append(key)
+    if normalized:
+        return normalized
+    if pipeline_mode:
+        return list(DEFAULT_FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO]))
+    if editor_mode:
+        return list(DEFAULT_FORMATS_BY_EDITOR_MODE.get(editor_mode, [YOLO]))
+    return [YOLO]
+
+
+def allowed_formats(
+    *,
+    pipeline_mode: str | None = None,
+    editor_mode: str | None = None,
+) -> set[str]:
+    if pipeline_mode:
+        return set(FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO]))
+    if editor_mode:
+        return set(FORMATS_BY_EDITOR_MODE.get(editor_mode, [YOLO]))
+    return set(EXPORT_FORMAT_LABELS)
+
+
+def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
+    from pathlib import Path
+
+    base = Path(root)
+    paths: dict[str, str] = {
+        "coco_master": str(base / "annotations.json"),
+    }
+    if YOLO in formats:
+        paths[YOLO] = str(base / "labels")
+    if VOC in formats:
+        paths[VOC] = str(base / "voc")
+    if SEMANTIC_PNG in formats:
+        paths[SEMANTIC_PNG] = str(base / "semantic_masks")
+    if RLE in formats:
+        paths[RLE] = str(base / "annotations_rle.json")
+    if BINARY_MASKS in formats:
+        paths[BINARY_MASKS] = str(base / "instance_masks")
+    if PANOPTIC_COCO in formats:
+        paths[PANOPTIC_COCO] = str(base / "panoptic")
+    return paths
+
+
+def has_existing_exports(export_dir: Path, formats: list[str]) -> bool:
+    if not export_dir.is_dir() or not formats:
+        return False
+
+    for fmt in formats:
+        path = Path(export_summary_paths(str(export_dir), [fmt]).get(fmt, ""))
+        if not path:
+            continue
+        if fmt == RLE:
+            if path.is_file() and path.stat().st_size > 2:
+                return True
+            continue
+        if fmt == PANOPTIC_COCO:
+            panoptic_json = path / "panoptic.json"
+            if panoptic_json.is_file():
+                return True
+            continue
+        if path.is_dir():
+            for entry in path.rglob("*"):
+                if entry.is_file() and entry.name != "class_index.txt":
+                    return True
+    return False

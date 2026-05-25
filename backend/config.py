@@ -10,6 +10,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINTS_DIR = PROJECT_ROOT / "checkpoints"
 CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
 
+USER_DATA_DIR = PROJECT_ROOT / "user_data"
+PROJECTS_DIR = USER_DATA_DIR / "projects"
+USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+
 try:
     from dotenv import load_dotenv
 

@@ -20,6 +20,14 @@ class Sam2Spec:
     config_relpath: str
 
 
+@dataclass(frozen=True)
+class Sam3Spec:
+    id: str
+    title: str
+    checkpoint_file: str
+    hf_version: str
+
+
 FLORENCE_MODELS: dict[str, FlorenceSpec] = {
     "florence-2-base": FlorenceSpec("florence-2-base", "ducviet00/Florence-2-base-hf"),
     "florence-2-large": FlorenceSpec("florence-2-large", "ducviet00/Florence-2-large-hf"),
@@ -51,6 +59,33 @@ SAM2_MODELS: dict[str, Sam2Spec] = {
         "sam2.1/sam2.1_hiera_l.yaml",
     ),
 }
+
+SAM3_MODELS: dict[str, Sam3Spec] = {
+    "sam3.1": Sam3Spec(
+        "sam3.1",
+        "SAM 3.1",
+        "sam3.1_multiplex.pt",
+        "sam3.1",
+    ),
+}
+
+ALL_SEGMENTATION_MODELS = {**SAM2_MODELS, **SAM3_MODELS}
+
+
+def is_sam3_model(model_id: str | None) -> bool:
+    return model_id is not None and model_id.startswith("sam3")
+
+
+def is_sam2_model(model_id: str | None) -> bool:
+    return model_id is not None and model_id.startswith("sam2")
+
+
+def normalize_segmentation_model_id(model_id: str | None) -> str | None:
+    if model_id is None:
+        return None
+    if model_id in ALL_SEGMENTATION_MODELS:
+        return model_id
+    return None
 
 
 def sam2_download_url(spec: Sam2Spec) -> str:

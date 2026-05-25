@@ -24,16 +24,6 @@ def polygon_area(flat: list[float]) -> float:
     return abs(total) / 2.0
 
 
-def bbox_xywh_from_flat(flat: list[float]) -> list[float]:
-    if len(flat) < 4:
-        return [0.0, 0.0, 0.0, 0.0]
-    xs = flat[0::2]
-    ys = flat[1::2]
-    x0, x1 = min(xs), max(xs)
-    y0, y1 = min(ys), max(ys)
-    return [x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0)]
-
-
 def bbox_xyxy_norm_from_xywh_pixels(
     bbox: list[float],
     width: int,

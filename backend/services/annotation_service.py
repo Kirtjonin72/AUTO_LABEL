@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -9,42 +8,88 @@ import numpy as np
 
 from backend.ai.masks import normalize_flat_coords
 from backend.export.coco_builder import CocoBuilder
-from backend.export.yolo import export_coco_to_yolo_labels
+from backend.export.dispatcher import export_dataset
+from backend.export.registry import has_existing_exports, normalize_export_formats
 from backend.export.yolo_import import _read_class_names, import_yolo_label_file
 from backend.utils.coords import (
-    bbox_xywh_from_flat,
     bbox_xywh_pixels_from_xyxy_norm,
     bbox_xyxy_norm_from_xywh_pixels,
     denormalize_flat_coords,
     polygon_area,
 )
 from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
+from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
+from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
 from backend.utils.image_io import list_sorted_images
 
 
 class AnnotationService:
-    def load_dataset(self, output_dir: str) -> dict[str, Any]:
-        root = Path(output_dir)
-        if not root.is_dir():
-            raise FileNotFoundError(f"Dataset folder not found: {root}")
+    def load_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        paths.export_dir.mkdir(parents=True, exist_ok=True)
+        paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
+        migrated = migrate_stray_annotations(paths)
 
-        builder, images_dir, imported_yolo = self._ensure_dataset(root)
-        images = self._list_images(root, images_dir, builder)
+        has_images_dir = paths.images_dir is not None and paths.images_dir.is_dir()
+        if not has_images_dir:
+            builder = self._load_or_create_builder(paths)
+            mode = infer_annotation_mode(builder.data)
+            response = {
+                "type": "dataset_loaded",
+                "output_dir": str(paths.export_dir),
+                "images_dir": str(paths.images_dir) if paths.images_dir else "",
+                "annotations_dir": str(paths.annotations_path.parent),
+                "export_dir": str(paths.export_dir),
+                "images": [],
+                "categories": builder.data.get("categories") or [],
+                "has_labels": bool(builder.data.get("annotations")),
+                "imported_yolo": False,
+                "annotation_mode": mode,
+                "export_formats": list((builder.data.get("info") or {}).get("export_formats") or []),
+                "needs_images_dir": True,
+                "has_exports": has_existing_exports(
+                    paths.export_dir,
+                    list((builder.data.get("info") or {}).get("export_formats") or ["yolo"]),
+                ),
+            }
+            if paths.project_id:
+                response["project_id"] = paths.project_id
+            if migrated:
+                response["migrated_annotations"] = True
+            return response
+
+        builder, images_dir, imported_yolo = self._ensure_dataset(paths)
+        images = self._list_images(paths, images_dir, builder)
         mode = infer_annotation_mode(builder.data)
 
-        return {
+        response = {
             "type": "dataset_loaded",
-            "output_dir": str(root),
+            "output_dir": str(paths.export_dir),
+            "images_dir": str(paths.images_dir),
+            "annotations_dir": str(paths.annotations_path.parent),
+            "export_dir": str(paths.export_dir),
             "images": images,
             "categories": builder.data.get("categories") or [],
             "has_labels": bool(builder.data.get("annotations")),
             "imported_yolo": imported_yolo,
             "annotation_mode": mode,
+            "export_formats": list((builder.data.get("info") or {}).get("export_formats") or []),
+            "needs_images_dir": False,
+            "has_exports": has_existing_exports(
+                paths.export_dir,
+                list((builder.data.get("info") or {}).get("export_formats") or ["yolo"]),
+            ),
         }
+        if paths.project_id:
+            response["project_id"] = paths.project_id
+        if migrated:
+            response["migrated_annotations"] = True
+        return response
 
-    def get_image_annotations(self, output_dir: str, file_name: str) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, images_dir, _ = self._ensure_dataset(root)
+    def get_image_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        builder, images_dir, _ = self._ensure_dataset(paths)
         categories = {
             int(category["id"]): str(category["name"])
             for category in builder.data.get("categories") or []
@@ -63,8 +108,8 @@ class AnnotationService:
         )
 
         image_path = images_dir / file_name
-        if not image_path.is_file():
-            image_path = root / file_name
+        if not image_path.is_file() and paths.images_dir is not None:
+            image_path = paths.images_dir / file_name
 
         return {
             "type": "image_annotations",
@@ -77,18 +122,20 @@ class AnnotationService:
 
     def create_annotation(
         self,
-        output_dir: str,
-        file_name: str,
-        *,
-        label: str,
-        bbox_norm: list[float],
-        category_id: int | None = None,
-        polygon_norm: list[float] | None = None,
-        polygon_parts: list[list[float]] | None = None,
-        export_formats: list[str] | None = None,
+        payload: dict[str, Any],
     ) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, _, _ = self._ensure_dataset(root)
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        label = str(payload.get("label") or "object")
+        bbox_norm = [float(v) for v in payload["bbox_norm"]]
+        category_id = int(payload["category_id"]) if payload.get("category_id") is not None else None
+        polygon_norm = [float(v) for v in payload["polygon_norm"]] if payload.get("polygon_norm") else None
+        polygon_parts = (
+            [[float(v) for v in part] for part in payload.get("polygon_parts") or []]
+            if payload.get("polygon_parts")
+            else None
+        )
+        builder, _, _ = self._ensure_dataset(paths)
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
@@ -131,7 +178,7 @@ class AnnotationService:
             segmentation=segmentation,
             area=area,
         )
-        self._save_exports(root, builder, export_formats)
+        self._save_edits(paths, builder)
 
         return {
             "type": "annotation_created",
@@ -147,23 +194,19 @@ class AnnotationService:
 
     def create_brush_mask(
         self,
-        output_dir: str,
-        file_name: str,
-        *,
-        label: str,
-        strokes: list[list[float]],
-        brush_radius: int,
-        category_id: int | None = None,
-        export_formats: list[str] | None = None,
+        payload: dict[str, Any],
     ) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, _, _ = self._ensure_dataset(root)
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        label = str(payload.get("label") or "object")
+        strokes = [list(stroke) for stroke in payload.get("strokes") or []]
+        brush_radius = int(payload.get("brush_radius") or 18)
+        category_id = int(payload["category_id"]) if payload.get("category_id") is not None else None
+        builder, _, _ = self._ensure_dataset(paths)
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
         resolved_category_id = self._resolve_category_id(builder, label, category_id)
-
-        import numpy as np
 
         mask = np.zeros((height, width), dtype=np.uint8)
         self._rasterize_brush_strokes(mask, strokes, brush_radius)
@@ -178,20 +221,15 @@ class AnnotationService:
             width=width,
             height=height,
         )
-        self._save_exports(root, builder, export_formats)
+        self._save_edits(paths, builder)
         return {"type": "brush_masks_created", "annotations": [merged]}
 
-    def erase_brush_mask(
-        self,
-        output_dir: str,
-        file_name: str,
-        *,
-        strokes: list[list[float]],
-        brush_radius: int,
-        export_formats: list[str] | None = None,
-    ) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, _, _ = self._ensure_dataset(root)
+    def erase_brush_mask(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        strokes = [list(stroke) for stroke in payload.get("strokes") or []]
+        brush_radius = int(payload.get("brush_radius") or 18)
+        builder, _, _ = self._ensure_dataset(paths)
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
@@ -250,7 +288,7 @@ class AnnotationService:
 
         if changed:
             set_annotation_mode(builder.data, "segmentation")
-            self._save_exports(root, builder, export_formats)
+            self._save_edits(paths, builder)
 
         return {
             "type": "eraser_masks_updated",
@@ -264,28 +302,22 @@ class AnnotationService:
             ),
         }
 
-    def create_sam_point_mask(
-        self,
-        output_dir: str,
-        file_name: str,
-        *,
-        sam_handle: Any,
-        x: float,
-        y: float,
-        label: str,
-        category_id: int | None = None,
-        export_formats: list[str] | None = None,
-    ) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, images_dir, _ = self._ensure_dataset(root)
+    def create_sam_point_mask(self, payload: dict[str, Any], *, factory: Any) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        label = str(payload.get("label") or "object")
+        x = float(payload["x"])
+        y = float(payload["y"])
+        category_id = int(payload["category_id"]) if payload.get("category_id") is not None else None
+        builder, images_dir, _ = self._ensure_dataset(paths)
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
         resolved_category_id = self._resolve_category_id(builder, label, category_id)
 
         image_path = images_dir / file_name
-        if not image_path.is_file():
-            image_path = root / file_name
+        if not image_path.is_file() and paths.images_dir is not None:
+            image_path = paths.images_dir / file_name
         bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if bgr is None:
             raise FileNotFoundError(f"Could not read image: {image_path}")
@@ -297,9 +329,9 @@ class AnnotationService:
             px *= width
             py *= height
 
-        from backend.ai.sam2_tasks import segment_from_points
+        from backend.ai.segmentation_tasks import segment_points
 
-        mask = segment_from_points(sam_handle, rgb, [(px, py)], [1])
+        mask = segment_points(factory, rgb, [(px, py)], [1])
 
         set_annotation_mode(builder.data, "segmentation")
         merged = self._upsert_category_mask(
@@ -311,22 +343,20 @@ class AnnotationService:
             width=width,
             height=height,
         )
-        self._save_exports(root, builder, export_formats)
+        self._save_edits(paths, builder)
         return {"type": "sam_masks_created", "annotations": [merged]}
 
-    def update_annotation(
-        self,
-        output_dir: str,
-        annotation_id: int,
-        *,
-        polygon_norm: list[float] | None = None,
-        polygon_parts: list[list[float]] | None = None,
-        bbox_norm: list[float] | None = None,
-        export_formats: list[str] | None = None,
-    ) -> dict[str, Any]:
-        root = Path(output_dir)
-        coco_path = self._coco_path(root)
-        builder = CocoBuilder.from_file(coco_path)
+    def update_annotation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        annotation_id = int(payload["annotation_id"])
+        polygon_norm = [float(v) for v in payload["polygon_norm"]] if payload.get("polygon_norm") else None
+        polygon_parts = (
+            [[float(v) for v in part] for part in payload.get("polygon_parts") or []]
+            if payload.get("polygon_parts")
+            else None
+        )
+        bbox_norm = [float(v) for v in payload["bbox_norm"]] if payload.get("bbox_norm") else None
+        builder, _, _ = self._ensure_dataset(paths)
         ann = builder.find_annotation(annotation_id)
         image = builder.find_image(int(ann["image_id"]))
         width = int(image["width"])
@@ -367,7 +397,7 @@ class AnnotationService:
             bbox=bbox,
             area=area,
         )
-        self._save_exports(root, builder, export_formats)
+        self._save_edits(paths, builder)
 
         return {
             "type": "annotation_updated",
@@ -379,40 +409,40 @@ class AnnotationService:
             },
         }
 
-    def delete_annotation(
-        self,
-        output_dir: str,
-        annotation_id: int,
-        *,
-        export_formats: list[str] | None = None,
-    ) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder = CocoBuilder.from_file(self._coco_path(root))
+    def delete_annotation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        annotation_id = int(payload["annotation_id"])
+        builder, _, _ = self._ensure_dataset(paths)
         builder.data["annotations"] = [
             ann for ann in builder.data.get("annotations") or []
             if int(ann["id"]) != annotation_id
         ]
-        self._save_exports(root, builder, export_formats)
+        self._save_edits(paths, builder)
         return {"type": "annotation_deleted", "annotation_id": annotation_id}
 
-    def _ensure_dataset(self, root: Path) -> tuple[CocoBuilder, Path, bool]:
-        images_dir = self._resolve_images_dir(root)
-        coco_path = self._coco_path(root)
+    def _ensure_dataset(self, paths: DatasetPaths) -> tuple[CocoBuilder, Path, bool]:
+        if paths.images_dir is None or not paths.images_dir.is_dir():
+            raise FileNotFoundError("Images folder is not configured for this project")
+
+        images_dir = self._resolve_images_dir(paths.images_dir)
+        coco_path = paths.annotations_path
+        coco_path.parent.mkdir(parents=True, exist_ok=True)
+        paths.export_dir.mkdir(parents=True, exist_ok=True)
         imported_yolo = False
 
         if coco_path.is_file():
             builder = CocoBuilder.from_file(coco_path)
-            self._sync_images(builder, root, images_dir)
+            self._sync_images(builder, images_dir)
             builder.save(coco_path)
             return builder, images_dir, imported_yolo
 
-        class_names = _read_class_names(root / "labels")
+        class_names = _read_class_names(paths.export_dir / "labels")
         categories = [
             {"id": index + 1, "name": name}
             for index, name in enumerate(class_names)
         ]
         builder = CocoBuilder(categories)
-        labels_dir = root / "labels"
+        labels_dir = paths.export_dir / "labels"
 
         for path in list_sorted_images(images_dir):
             bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
@@ -438,7 +468,7 @@ class AnnotationService:
         builder.save(coco_path)
         return builder, images_dir, imported_yolo
 
-    def _sync_images(self, builder: CocoBuilder, root: Path, images_dir: Path) -> None:
+    def _sync_images(self, builder: CocoBuilder, images_dir: Path) -> None:
         known = {str(image["file_name"]) for image in builder.data.get("images") or []}
         for path in list_sorted_images(images_dir):
             if path.name in known:
@@ -451,7 +481,7 @@ class AnnotationService:
 
     def _list_images(
         self,
-        root: Path,
+        paths: DatasetPaths,
         images_dir: Path,
         builder: CocoBuilder,
     ) -> list[dict[str, Any]]:
@@ -459,8 +489,8 @@ class AnnotationService:
         for image in builder.data.get("images") or []:
             file_name = str(image["file_name"])
             image_path = images_dir / file_name
-            if not image_path.is_file():
-                image_path = root / file_name
+            if not image_path.is_file() and paths.images_dir is not None:
+                image_path = paths.images_dir / file_name
             images.append(
                 {
                     "file_name": file_name,
@@ -470,6 +500,15 @@ class AnnotationService:
                 }
             )
         return images
+
+    def _load_or_create_builder(self, paths: DatasetPaths) -> CocoBuilder:
+        coco_path = paths.annotations_path
+        if coco_path.is_file():
+            return CocoBuilder.from_file(coco_path)
+
+        builder = CocoBuilder([{"id": 1, "name": "object"}])
+        builder.save(coco_path)
+        return builder
 
     def _resolve_images_dir(self, root: Path) -> Path:
         nested = root / "images"
@@ -498,30 +537,50 @@ class AnnotationService:
         builder.data.setdefault("categories", []).append({"id": next_id, "name": label.strip()})
         return next_id
 
-    def _save_exports(
-        self,
-        root: Path,
-        builder: CocoBuilder,
-        export_formats: list[str] | None,
-    ) -> None:
-        coco_path = self._coco_path(root)
-        builder.save(coco_path)
-        if "yolo" in (export_formats or ["yolo"]):
-            export_coco_to_yolo_labels(builder.data, root / "labels")
-
-    def set_dataset_mode(self, output_dir: str, mode: str) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, _, _ = self._ensure_dataset(root)
-        set_annotation_mode(builder.data, mode)
-        builder.save(self._coco_path(root))
+    def sync_exports(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        export_formats = payload.get("export_formats")
+        builder, _, _ = self._ensure_dataset(paths)
+        editor_mode = infer_annotation_mode(builder.data)
+        stored = list((builder.data.get("info") or {}).get("export_formats") or [])
+        formats = normalize_export_formats(
+            list(export_formats) if export_formats else stored,
+            editor_mode=editor_mode,
+        )
+        builder.data.setdefault("info", {})["export_formats"] = formats
+        builder.save(paths.annotations_path)
+        export_summary = export_dataset(
+            builder.data,
+            paths.export_dir,
+            formats,
+            editor_mode=editor_mode,
+        )
+        removed: list[str] = []
+        if paths.project_id:
+            removed = purge_stray_annotations(paths)
         return {
-            "type": "annotation_mode_updated",
-            "annotation_mode": infer_annotation_mode(builder.data),
+            "type": "exports_synced",
+            "export_formats": formats,
+            "export": export_summary,
+            "has_exports": True,
+            "removed_stray_annotations": removed,
         }
 
-    def add_category(self, output_dir: str, name: str) -> dict[str, Any]:
-        root = Path(output_dir)
-        builder, _, _ = self._ensure_dataset(root)
+    def _save_edits(
+        self,
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+    ) -> None:
+        """Persist interactive edits to annotations.json only (no training export)."""
+        paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
+        builder.save(paths.annotations_path)
+        if paths.project_id:
+            purge_stray_annotations(paths)
+
+    def add_category(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        name = str(payload.get("name") or "")
+        builder, _, _ = self._ensure_dataset(paths)
         normalized = name.strip()
         if not normalized:
             raise ValueError("Category name cannot be empty")
@@ -535,30 +594,13 @@ class AnnotationService:
         ) + 1
         category = {"id": next_id, "name": normalized}
         builder.data.setdefault("categories", []).append(category)
-        self._save_exports(root, builder, ["yolo"])
+        self._save_edits(paths, builder)
 
         return {
             "type": "category_added",
             "category": category,
             "categories": builder.data.get("categories") or [],
         }
-
-    @staticmethod
-    def _densify_polyline(points: np.ndarray, step: float) -> np.ndarray:
-        if len(points) < 2:
-            return points
-        output: list[np.ndarray] = [points[0]]
-        for index in range(1, len(points)):
-            start = points[index - 1]
-            end = points[index]
-            distance = float(np.linalg.norm(end - start))
-            if distance <= step:
-                output.append(end)
-                continue
-            segments = max(1, int(np.ceil(distance / step)))
-            for part in range(1, segments + 1):
-                output.append(start + (end - start) * (part / segments))
-        return np.array(output, dtype=np.float32)
 
     @staticmethod
     def _bresenham_line(x0: int, y0: int, x1: int, y1: int):
@@ -587,7 +629,7 @@ class AnnotationService:
             radius,
             255,
             -1,
-            lineType=cv2.LINE_AA,
+            lineType=cv2.LINE_8,
         )
 
     @staticmethod
@@ -623,20 +665,28 @@ class AnnotationService:
         mask: np.ndarray,
         segmentation: list[Any],
     ) -> None:
+        # fillPoly + bitwise_or: polygon winding must not affect mask rebuild
+        # (required for brush merge and eraser intersection tests).
         if not segmentation:
             return
         polys = segmentation if isinstance(segmentation[0], list) else [segmentation]
+        contours: list[np.ndarray] = []
+        height, width = mask.shape[:2]
         for poly in polys:
             if not poly or len(poly) < 6:
                 continue
-            points = np.array(poly, dtype=np.float32).reshape(-1, 2).astype(np.int32)
-            temp = np.zeros_like(mask)
-            cv2.fillPoly(temp, [points], 255)
-            signed_area = cv2.contourArea(points, oriented=True)
-            if signed_area >= 0:
-                cv2.bitwise_or(mask, temp, dst=mask)
-            else:
-                cv2.bitwise_and(mask, cv2.bitwise_not(temp), dst=mask)
+            points = np.round(
+                np.array(poly, dtype=np.float32).reshape(-1, 2),
+            ).astype(np.int32)
+            points[:, 0] = np.clip(points[:, 0], 0, max(0, width - 1))
+            points[:, 1] = np.clip(points[:, 1], 0, max(0, height - 1))
+            if len(points) >= 3:
+                contours.append(points)
+        if not contours:
+            return
+        layer = np.zeros_like(mask)
+        cv2.fillPoly(layer, contours, 255, lineType=cv2.LINE_8)
+        cv2.bitwise_or(mask, layer, dst=mask)
 
     def _category_mask_from_annotations(
         self,
@@ -782,6 +832,3 @@ class AnnotationService:
                 }
             )
         return annotations
-
-    def _coco_path(self, root: Path) -> Path:
-        return root / "annotations.json"

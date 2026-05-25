@@ -16,3 +16,5 @@ timm>=1.0.0
 opencv-python>=4.10.0
 numpy>=1.26.0
 sam-2 @ https://github.com/facebookresearch/sam2/archive/refs/heads/main.zip
+sam3 @ git+https://github.com/facebookresearch/sam3.git
+huggingface_hub>=0.26.0

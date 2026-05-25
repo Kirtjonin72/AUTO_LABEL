@@ -10,25 +10,27 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from backend.ai.factory import AIEngineFactory
 from backend.config import HOST, PORT
-from backend.services.agent_service import SinglePromptAgent
+from backend.services.agent_service import GlobalMiningAgent
 from backend.services.annotation_service import AnnotationService
 from backend.services.pipeline_service import PipelineService
+from backend.services.project_service import ProjectService
 
 logger = logging.getLogger(__name__)
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="AUTOLABEL Backend", version="0.3.0")
+    app = FastAPI(title="AUTOLABEL Backend", version="0.4.0")
     factory = AIEngineFactory()
     pipeline_service = PipelineService(factory)
-    agent = SinglePromptAgent(factory, pipeline_service)
+    agent = GlobalMiningAgent(factory, pipeline_service)
     annotations = AnnotationService()
+    projects = ProjectService()
 
     @app.get("/")
     async def root() -> dict[str, Any]:
         return {
             "name": "AUTOLABEL Backend",
-            "version": "0.3.0",
+            "version": "0.4.0",
             "endpoints": {
                 "health": "/health",
                 "websocket": f"ws://{HOST}:{PORT}/ws",
@@ -47,7 +49,15 @@ def create_app() -> FastAPI:
         try:
             while True:
                 raw = await websocket.receive_text()
-                streamed = await _dispatch(factory, pipeline_service, agent, annotations, raw, websocket)
+                streamed = await _dispatch(
+                    factory,
+                    pipeline_service,
+                    agent,
+                    annotations,
+                    projects,
+                    raw,
+                    websocket,
+                )
                 if streamed is not None:
                     await websocket.send_text(json.dumps(streamed))
         except WebSocketDisconnect:
@@ -61,8 +71,9 @@ def create_app() -> FastAPI:
 async def _dispatch(
     factory: AIEngineFactory,
     pipeline_service: PipelineService,
-    agent: SinglePromptAgent,
+    agent: GlobalMiningAgent,
     annotations: AnnotationService,
+    projects: ProjectService,
     raw: str,
     websocket: WebSocket,
 ) -> dict[str, Any] | None:
@@ -77,24 +88,53 @@ async def _dispatch(
     if command == "ping":
         return {"type": "pong"}
 
-    if command == "get_status":
-        return {"type": "status", "data": factory.status()}
-
     if command == "update_engine_config":
         config = factory.update_config(payload)
         return {"type": "engine_config_updated", "data": config.to_dict()}
 
-    if command == "load_detection_model":
-        handle = factory.get_florence()
-        return {"type": "model_loaded", "model": "florence", "id": handle.spec.id}
+    if command == "list_projects":
+        return projects.list_projects()
 
-    if command == "load_segmentation_model":
-        handle = factory.get_sam2()
-        return {"type": "model_loaded", "model": "sam2", "id": handle.spec.id}
+    if command == "create_project":
+        try:
+            return projects.create_project(
+                name=str(payload.get("name") or ""),
+                images_dir=payload.get("images_dir"),
+                export_dir=payload.get("export_dir"),
+                annotation_mode=str(payload.get("annotation_mode") or "bbox"),
+            )
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            return {"type": "error", "message": str(exc)}
 
-    if command == "offload_models":
-        factory.offload_all()
-        return {"type": "models_offloaded", "data": factory.status()}
+    if command == "update_project":
+        try:
+            return projects.update_project(
+                str(payload["project_id"]),
+                name=payload.get("name"),
+                images_dir=payload.get("images_dir"),
+                export_dir=payload.get("export_dir"),
+            )
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            return {"type": "error", "message": str(exc)}
+
+    if command == "get_project":
+        try:
+            return projects.get_project(str(payload["project_id"]))
+        except FileNotFoundError as exc:
+            return {"type": "error", "message": str(exc)}
+
+    if command == "delete_project":
+        try:
+            return projects.delete_project(str(payload["project_id"]))
+        except FileNotFoundError as exc:
+            return {"type": "error", "message": str(exc)}
+
+    if command == "refresh_project_cover":
+        try:
+            project = projects.refresh_cover(str(payload["project_id"]))
+            return {"type": "project_updated", "project": project}
+        except FileNotFoundError as exc:
+            return {"type": "error", "message": str(exc)}
 
     if command == "run_pipeline":
         async for event in pipeline_service.run(payload):
@@ -107,86 +147,32 @@ async def _dispatch(
         return None
 
     if command == "load_dataset":
-        return annotations.load_dataset(str(payload["output_dir"]))
+        try:
+            return annotations.load_dataset(payload)
+        except FileNotFoundError as exc:
+            return {"type": "error", "message": str(exc)}
 
     if command == "get_image_annotations":
-        return annotations.get_image_annotations(
-            str(payload["output_dir"]),
-            str(payload["file_name"]),
-        )
+        return annotations.get_image_annotations(payload)
 
     if command == "update_annotation":
-        return annotations.update_annotation(
-            str(payload["output_dir"]),
-            int(payload["annotation_id"]),
-            polygon_norm=list(payload["polygon_norm"]) if payload.get("polygon_norm") else None,
-            polygon_parts=[
-                [float(v) for v in part]
-                for part in payload.get("polygon_parts") or []
-            ]
-            if payload.get("polygon_parts")
-            else None,
-            bbox_norm=list(payload["bbox_norm"]) if payload.get("bbox_norm") else None,
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
-        )
+        return annotations.update_annotation(payload)
 
     if command == "create_annotation":
-        return annotations.create_annotation(
-            str(payload["output_dir"]),
-            str(payload["file_name"]),
-            label=str(payload.get("label") or "object"),
-            bbox_norm=[float(v) for v in payload["bbox_norm"]],
-            category_id=int(payload["category_id"]) if payload.get("category_id") is not None else None,
-            polygon_norm=[float(v) for v in payload["polygon_norm"]]
-            if payload.get("polygon_norm")
-            else None,
-            polygon_parts=[
-                [float(v) for v in part]
-                for part in payload.get("polygon_parts") or []
-            ]
-            if payload.get("polygon_parts")
-            else None,
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
-        )
+        return annotations.create_annotation(payload)
 
     if command == "create_brush_mask":
-        return annotations.create_brush_mask(
-            str(payload["output_dir"]),
-            str(payload["file_name"]),
-            label=str(payload.get("label") or "object"),
-            strokes=[list(stroke) for stroke in payload.get("strokes") or []],
-            brush_radius=int(payload.get("brush_radius") or 18),
-            category_id=int(payload["category_id"]) if payload.get("category_id") is not None else None,
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
-        )
+        return annotations.create_brush_mask(payload)
 
     if command == "erase_brush_mask":
-        return annotations.erase_brush_mask(
-            str(payload["output_dir"]),
-            str(payload["file_name"]),
-            strokes=[list(stroke) for stroke in payload.get("strokes") or []],
-            brush_radius=int(payload.get("brush_radius") or 18),
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
-        )
+        return annotations.erase_brush_mask(payload)
 
     if command == "sam_point_mask":
         if payload.get("engine_config"):
             factory.update_config(payload["engine_config"])
 
         def _run_sam_point() -> dict[str, Any]:
-            sam = factory.get_sam2()
-            return annotations.create_sam_point_mask(
-                str(payload["output_dir"]),
-                str(payload["file_name"]),
-                sam_handle=sam,
-                x=float(payload["x"]),
-                y=float(payload["y"]),
-                label=str(payload.get("label") or "object"),
-                category_id=int(payload["category_id"])
-                if payload.get("category_id") is not None
-                else None,
-                export_formats=list(payload.get("export_formats") or ["yolo"]),
-            )
+            return annotations.create_sam_point_mask(payload, factory=factory)
 
         try:
             return await asyncio.to_thread(_run_sam_point)
@@ -194,26 +180,16 @@ async def _dispatch(
             logger.exception("SAM point mask failed")
             return {"type": "error", "message": str(exc)}
 
-    if command == "set_annotation_mode":
-        return annotations.set_dataset_mode(
-            str(payload["output_dir"]),
-            str(payload["annotation_mode"]),
-        )
-
     if command == "add_category":
         try:
-            return annotations.add_category(
-                str(payload["output_dir"]),
-                str(payload.get("name") or ""),
-            )
+            return annotations.add_category(payload)
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
 
     if command == "delete_annotation":
-        return annotations.delete_annotation(
-            str(payload["output_dir"]),
-            int(payload["annotation_id"]),
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
-        )
+        return annotations.delete_annotation(payload)
+
+    if command == "sync_exports":
+        return annotations.sync_exports(payload)
 
     return {"type": "error", "message": f"Unknown command: {command}"}

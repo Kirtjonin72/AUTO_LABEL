@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import json
+import shutil
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import cv2
+
+from backend.config import PROJECTS_DIR
+from backend.services.annotation_mode import set_annotation_mode
+from backend.services.dataset_paths import DatasetPaths
+from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.utils.image_io import list_sorted_images
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+class ProjectService:
+    def __init__(self) -> None:
+        PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    def _project_dir(self, project_id: str) -> Path:
+        return PROJECTS_DIR / project_id
+
+    def _project_file(self, project_id: str) -> Path:
+        return self._project_dir(project_id) / "project.json"
+
+    def _read_project(self, project_id: str) -> dict[str, Any]:
+        path = self._project_file(project_id)
+        if not path.is_file():
+            raise FileNotFoundError(f"Project not found: {project_id}")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _write_project(self, project: dict[str, Any]) -> None:
+        project_id = str(project["id"])
+        project_dir = self._project_dir(project_id)
+        project_dir.mkdir(parents=True, exist_ok=True)
+        project["updated_at"] = _utc_now()
+        self._project_file(project_id).write_text(
+            json.dumps(project, indent=2),
+            encoding="utf-8",
+        )
+
+    def _resolve_images_dir(self, project: dict[str, Any]) -> Path | None:
+        raw = str(project.get("images_dir") or "").strip()
+        if not raw:
+            return None
+        return Path(raw)
+
+    def _resolve_export_dir(self, project: dict[str, Any], project_dir: Path) -> Path:
+        raw = str(project.get("export_dir") or "").strip()
+        if raw:
+            export_dir = Path(raw)
+        else:
+            export_dir = project_dir / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        return export_dir
+
+    def _ensure_annotations(self, project_dir: Path, annotation_mode: str = "bbox") -> None:
+        annotations_path = project_dir / "annotations.json"
+        if annotations_path.is_file():
+            return
+        payload = {
+            "images": [],
+            "annotations": [],
+            "categories": [{"id": 1, "name": "object"}],
+            "info": {
+                "export_formats": ["yolo"],
+                "annotation_mode": annotation_mode,
+            },
+        }
+        set_annotation_mode(payload, annotation_mode)
+        annotations_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def _suggest_name(self) -> str:
+        existing = {
+            str(project.get("name") or "")
+            for project in self._iter_projects()
+        }
+        index = 1
+        while True:
+            candidate = f"New Project #{index}"
+            if candidate not in existing:
+                return candidate
+            index += 1
+
+    def _iter_projects(self) -> list[dict[str, Any]]:
+        projects: list[dict[str, Any]] = []
+        if not PROJECTS_DIR.is_dir():
+            return projects
+        for entry in PROJECTS_DIR.iterdir():
+            if not entry.is_dir():
+                continue
+            project_file = entry / "project.json"
+            if not project_file.is_file():
+                continue
+            try:
+                projects.append(json.loads(project_file.read_text(encoding="utf-8")))
+            except (json.JSONDecodeError, KeyError):
+                continue
+        return projects
+
+    def dataset_paths(self, project_id: str) -> DatasetPaths:
+        project = self._read_project(project_id)
+        project_dir = self._project_dir(project_id)
+        images_dir = self._resolve_images_dir(project)
+        export_dir = self._resolve_export_dir(project, project_dir)
+        return DatasetPaths(
+            images_dir=images_dir,
+            annotations_path=project_dir / "annotations.json",
+            export_dir=export_dir,
+            project_id=project_id,
+        )
+
+    def _make_cover(self, images_dir: Path, project_dir: Path) -> str | None:
+        images = list_sorted_images(images_dir)
+        if not images:
+            return None
+        source = images[0]
+        bgr = cv2.imread(str(source), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return None
+
+        height, width = bgr.shape[:2]
+        max_side = 480
+        scale = min(1.0, max_side / max(height, width))
+        if scale < 1.0:
+            bgr = cv2.resize(
+                bgr,
+                (int(width * scale), int(height * scale)),
+                interpolation=cv2.INTER_AREA,
+            )
+
+        cover_name = "cover.jpg"
+        cover_path = project_dir / cover_name
+        if not cv2.imwrite(str(cover_path), bgr):
+            return None
+        return cover_name
+
+    def refresh_cover(self, project_id: str) -> dict[str, Any]:
+        project = self._read_project(project_id)
+        project_dir = self._project_dir(project_id)
+        images_dir = self._resolve_images_dir(project)
+        cover_name = self._make_cover(images_dir, project_dir) if images_dir else None
+        project["cover_file"] = cover_name
+        self._write_project(project)
+        return self._public_view(project)
+
+    def create_project(
+        self,
+        *,
+        name: str,
+        images_dir: str | None = None,
+        export_dir: str | None = None,
+        annotation_mode: str = "bbox",
+    ) -> dict[str, Any]:
+        normalized_name = name.strip() or self._suggest_name()
+        normalized_mode = str(annotation_mode or "bbox").strip().lower()
+        if normalized_mode not in {"bbox", "segmentation"}:
+            raise ValueError("annotation_mode must be bbox or segmentation")
+
+        images_path: Path | None = None
+        if images_dir and images_dir.strip():
+            images_path = Path(images_dir.strip())
+            if not images_path.is_dir():
+                raise FileNotFoundError(f"Images folder not found: {images_path}")
+
+        project_id = uuid.uuid4().hex[:12]
+        project_dir = self._project_dir(project_id)
+        project_dir.mkdir(parents=True, exist_ok=True)
+
+        if export_dir and export_dir.strip():
+            export_path = Path(export_dir.strip())
+            export_path.mkdir(parents=True, exist_ok=True)
+            export_resolved = str(export_path.resolve())
+        else:
+            export_resolved = str((project_dir / "exports").resolve())
+            (project_dir / "exports").mkdir(parents=True, exist_ok=True)
+
+        cover_name = self._make_cover(images_path, project_dir) if images_path else None
+        now = _utc_now()
+        project = {
+            "id": project_id,
+            "name": normalized_name,
+            "images_dir": str(images_path.resolve()) if images_path else "",
+            "export_dir": export_resolved,
+            "annotation_mode": normalized_mode,
+            "cover_file": cover_name,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self._write_project(project)
+        self._ensure_annotations(project_dir, normalized_mode)
+
+        return {"type": "project_created", "project": self._public_view(project)}
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        images_dir: str | None = None,
+        export_dir: str | None = None,
+    ) -> dict[str, Any]:
+        project = self._read_project(project_id)
+        project_dir = self._project_dir(project_id)
+
+        if name is not None:
+            normalized_name = name.strip()
+            if not normalized_name:
+                raise ValueError("Project name cannot be empty")
+            project["name"] = normalized_name
+
+        if images_dir is not None:
+            raw = images_dir.strip()
+            if raw:
+                images_path = Path(raw)
+                if not images_path.is_dir():
+                    raise FileNotFoundError(f"Images folder not found: {images_path}")
+                project["images_dir"] = str(images_path.resolve())
+                cover_name = self._make_cover(images_path, project_dir)
+                project["cover_file"] = cover_name
+            else:
+                project["images_dir"] = ""
+                project["cover_file"] = None
+                cover_path = project_dir / "cover.jpg"
+                if cover_path.is_file():
+                    cover_path.unlink()
+
+        if export_dir is not None:
+            raw = export_dir.strip()
+            if not raw:
+                raise ValueError("Export folder cannot be empty")
+            export_path = Path(raw)
+            export_path.mkdir(parents=True, exist_ok=True)
+            project["export_dir"] = str(export_path.resolve())
+
+        self._write_project(project)
+        if images_dir is not None or export_dir is not None:
+            migrate_stray_annotations(self.dataset_paths(project_id))
+        return {"type": "project_updated", "project": self._public_view(project)}
+
+    def list_projects(self) -> dict[str, Any]:
+        projects: list[dict[str, Any]] = []
+        if not PROJECTS_DIR.is_dir():
+            return {"type": "projects_list", "projects": projects}
+
+        entries = sorted(
+            PROJECTS_DIR.iterdir(),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            project_file = entry / "project.json"
+            if not project_file.is_file():
+                continue
+            try:
+                project = json.loads(project_file.read_text(encoding="utf-8"))
+                projects.append(self._public_view(project))
+            except (json.JSONDecodeError, KeyError):
+                continue
+
+        return {"type": "projects_list", "projects": projects}
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        project = self._read_project(project_id)
+        return {"type": "project_loaded", "project": self._public_view(project)}
+
+    def delete_project(self, project_id: str) -> dict[str, Any]:
+        project_dir = self._project_dir(project_id)
+        if not project_dir.is_dir():
+            raise FileNotFoundError(f"Project not found: {project_id}")
+        shutil.rmtree(project_dir)
+        return {"type": "project_deleted", "project_id": project_id}
+
+    def _public_view(self, project: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(project["id"])
+        project_dir = self._project_dir(project_id)
+        images_dir = self._resolve_images_dir(project)
+        export_dir = self._resolve_export_dir(project, project_dir)
+        has_images_dir = images_dir is not None and images_dir.is_dir()
+
+        cover_file = project.get("cover_file")
+        cover_path = None
+        if cover_file:
+            candidate = project_dir / str(cover_file)
+            if candidate.is_file():
+                cover_path = str(candidate)
+
+        image_count = len(list_sorted_images(images_dir)) if has_images_dir else 0
+        annotations_path = project_dir / "annotations.json"
+        has_labels = False
+        if annotations_path.is_file():
+            try:
+                payload = json.loads(annotations_path.read_text(encoding="utf-8"))
+                has_labels = bool(payload.get("annotations"))
+            except json.JSONDecodeError:
+                has_labels = False
+
+        return {
+            "id": project_id,
+            "name": str(project.get("name") or project_id),
+            "images_dir": str(images_dir) if images_dir else "",
+            "export_dir": str(export_dir),
+            "annotations_dir": str(project_dir),
+            "annotation_mode": str(project.get("annotation_mode") or "bbox"),
+            "cover_path": cover_path,
+            "image_count": image_count,
+            "has_labels": has_labels,
+            "has_images_dir": has_images_dir,
+            "created_at": project.get("created_at"),
+            "updated_at": project.get("updated_at"),
+        }
