@@ -10,9 +10,11 @@ from typing import Any
 from fastapi import WebSocket
 
 from backend.ai.factory import AIEngineFactory
+from backend.retrieval.registry import list_retrieval_sources_metadata, missing_sources_message
 from backend.services.agent_service import GlobalMiningAgent
 from backend.services.annotation_service import AnnotationService
 from backend.services.pipeline_service import PipelineService
+from backend.utils.ai_executor import run_in_ai_thread
 from backend.services.project_service import ProjectService
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,16 @@ def handle_engine_command(
     if command == "update_engine_config":
         config = factory.update_config(payload)
         return {"type": "engine_config_updated", "data": config.to_dict()}
+
+    if command == "list_retrieval_sources":
+        sources = list_retrieval_sources_metadata()
+        response: dict[str, Any] = {
+            "type": "retrieval_sources",
+            "sources": sources,
+        }
+        if not sources:
+            response["message"] = missing_sources_message()
+        return response
 
     return None
 
@@ -86,8 +98,14 @@ async def handle_streaming_command(
         return True
 
     if command == "run_agent":
-        async for event in agent.run(payload):
-            await websocket.send_text(json.dumps(event))
+        try:
+            async for event in agent.run(payload):
+                await websocket.send_text(json.dumps(event))
+        except Exception as exc:
+            logger.exception("run_agent failed")
+            await websocket.send_text(
+                json.dumps({"type": "error", "message": f"Agent crashed: {exc}"})
+            )
         return True
 
     return False
@@ -152,7 +170,7 @@ async def handle_sam_point_mask(
         return annotations.create_sam_point_mask(payload, factory=factory)
 
     try:
-        return await asyncio.to_thread(_run)
+        return await run_in_ai_thread(_run)
     except Exception as exc:
         logger.exception("SAM point mask failed")
         return {"type": "error", "message": str(exc)}

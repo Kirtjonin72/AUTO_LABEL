@@ -29,7 +29,30 @@ DEFAULT_ENGINE_CONFIG = {
     "dtype": "float16",
 }
 
-BING_SEARCH_API_KEY = os.getenv("BING_SEARCH_API_KEY", "").strip()
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+IMAGENET_ROOT = os.getenv("IMAGENET_ROOT", "").strip()
+IMAGENET_ENABLE_HF = os.getenv("IMAGENET_ENABLE_HF", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+IMAGENET_HF_DATASET = os.getenv("IMAGENET_HF_DATASET", "ILSVRC/imagenet-1k").strip()
 MINING_CONCURRENCY = max(1, int(os.getenv("MINING_CONCURRENCY", "2")))
 MINING_SEARCH_BATCH_SIZE = max(10, int(os.getenv("MINING_SEARCH_BATCH_SIZE", "15")))
 MINING_MAX_SEARCH_BATCHES = max(1, int(os.getenv("MINING_MAX_SEARCH_BATCHES", "20")))
+RETRIEVAL_BATCH_MULTIPLIER = max(1, int(os.getenv("RETRIEVAL_BATCH_MULTIPLIER", "3")))
+MINING_LOCAL_DIRS = os.getenv("MINING_LOCAL_DIRS", "").strip()
+HF_MINING_DATASETS = os.getenv("HF_MINING_DATASETS", "").strip()
+MINING_ENABLE_FIFTYONE = os.getenv("MINING_ENABLE_FIFTYONE", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+FIFTYONE_DATASET = os.getenv("FIFTYONE_DATASET", "coco-2017").strip()
+FIFTYONE_SPLIT = os.getenv("FIFTYONE_SPLIT", "validation").strip()
+IMAGENET_HF_PREFETCH = os.getenv("IMAGENET_HF_PREFETCH", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+IMAGENET_HF_PREFETCH_MAX = max(0, int(os.getenv("IMAGENET_HF_PREFETCH_MAX", "24")))

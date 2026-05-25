@@ -17,6 +17,7 @@ from backend.services.annotation_mode import set_annotation_mode
 from backend.services.project_service import ProjectService
 from backend.services.project_storage import purge_stray_annotations
 from backend.services.types import PipelineRequest
+from backend.utils.ai_executor import run_in_ai_thread
 from backend.utils.image_io import collect_image_paths, with_numbered_names
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,17 @@ class PipelineService:
                 "detail": f"Processing {file_name}...",
             }
 
-            item_builder, preview, _ = await asyncio.to_thread(runner, self._factory, request, [item])
+            try:
+                item_builder, preview, _ = await run_in_ai_thread(
+                    runner, self._factory, request, [item]
+                )
+            except Exception as exc:
+                logger.exception("Pipeline failed on %s", file_name)
+                yield {
+                    "type": "error",
+                    "message": f"Failed on {file_name}: {exc}",
+                }
+                return
             preview_all.extend(preview)
             if dataset_builder is None:
                 dataset_builder = item_builder

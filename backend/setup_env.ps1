@@ -21,6 +21,9 @@ Write-Host "Instalando PyTorch + CUDA 12.6 (puede tardar) ..."
 Write-Host "Instalando dependencias del backend ..."
 & (Join-Path $Venv "Scripts\pip.exe") install -r (Join-Path $PSScriptRoot "requirements.txt")
 
+Write-Host "Dependencias SAM 3 en Windows (triton-windows) ..."
+& (Join-Path $Venv "Scripts\pip.exe") install triton-windows
+
 Write-Host ""
 Write-Host "Verificando entorno ..."
 & (Join-Path $Venv "Scripts\python.exe") -c @"

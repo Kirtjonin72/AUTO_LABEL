@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import faulthandler
 import logging
 import sys
 from pathlib import Path
@@ -13,10 +14,17 @@ if str(ROOT) not in sys.path:
 from backend.config import HOST, PORT
 from backend.server.app import create_app
 
+LOG_DIR = ROOT / "backend" / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+CRASH_LOG = LOG_DIR / "crash.log"
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+
+with CRASH_LOG.open("a", encoding="utf-8") as crash_stream:
+    faulthandler.enable(file=crash_stream, all_threads=True)
 
 app = create_app()
 

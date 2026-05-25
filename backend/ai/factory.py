@@ -84,6 +84,25 @@ class AIEngineFactory:
         self._sam2.load()
         return self._sam2
 
+    def get_sam2_point_helper(self, model_id: str = "sam2-small") -> Sam2ModelHandle:
+        """SAM 2 for editor point clicks when SAM 3.1 interactive mode is unavailable."""
+        if self._sam2 is None or self._sam2.spec.id != model_id:
+            if self._sam2 is not None:
+                self._sam2.unload()
+                self._sam2 = None
+            self._sam2 = create_sam2_handle(model_id, self._resolve_device())
+
+        self._sam2.load()
+        return self._sam2
+
+    def offload_sam3_only(self) -> None:
+        if self._sam3 is not None:
+            logger.info("Offloading SAM 3.1 from VRAM")
+            self._sam3.unload()
+            del self._sam3
+            self._sam3 = None
+            _release_vram()
+
     def get_sam3(self) -> Sam3ModelHandle:
         model_id = self._config.segmentation_model
         if not model_id or not is_sam3_model(model_id):

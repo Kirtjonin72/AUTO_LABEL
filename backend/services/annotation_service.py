@@ -369,7 +369,7 @@ class AnnotationService:
 
         from backend.ai.segmentation_tasks import segment_points
 
-        mask = segment_points(factory, rgb, [(px, py)], [1])
+        mask, warning = segment_points(factory, rgb, [(px, py)], [1])
 
         set_annotation_mode(builder.data, "segmentation")
         merged = self._upsert_category_mask(
@@ -382,7 +382,10 @@ class AnnotationService:
             height=height,
         )
         self._save_edits(paths, builder)
-        return {"type": "sam_masks_created", "annotations": [merged]}
+        response: dict[str, Any] = {"type": "sam_masks_created", "annotations": [merged]}
+        if warning:
+            response["warning"] = warning
+        return response
 
     def update_annotation(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)

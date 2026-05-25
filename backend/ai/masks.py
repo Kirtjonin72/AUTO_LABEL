@@ -16,7 +16,10 @@ class PolygonAnnotation:
 
 
 def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> list[PolygonAnnotation]:
-    binary = (mask > 0).astype(np.uint8)
+    arr = np.squeeze(np.asarray(mask))
+    if arr.ndim != 2:
+        arr = arr.reshape(arr.shape[-2], arr.shape[-1])
+    binary = (arr > 0).astype(np.uint8)
     contours, hierarchy = cv2.findContours(binary, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if hierarchy is None or not contours:
         return []

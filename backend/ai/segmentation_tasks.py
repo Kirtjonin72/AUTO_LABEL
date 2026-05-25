@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import numpy as np
 
 from backend.ai.factory import AIEngineFactory
+
+logger = logging.getLogger(__name__)
+
+_SAM2_POINT_FALLBACK = "sam2-small"
 from backend.ai.registry import is_sam3_model
 from backend.ai import sam2_tasks, sam3_tasks
 from backend.ai.florence_tasks import numpy_rgb_to_pil, region_to_category
@@ -38,10 +43,34 @@ def segment_points(
     image_rgb: np.ndarray,
     points_xy: list[tuple[float, float]],
     labels: list[int],
-) -> np.ndarray:
+) -> tuple[np.ndarray, str | None]:
     if is_sam3_model(factory.config.segmentation_model):
-        return sam3_tasks.segment_from_points(factory.get_sam3(), image_rgb, points_xy, labels)
-    return sam2_tasks.segment_from_points(factory.get_sam2(), image_rgb, points_xy, labels)
+        try:
+            mask = sam3_tasks.segment_from_points(
+                factory.get_sam3(), image_rgb, points_xy, labels
+            )
+            return mask, None
+        except Exception as exc:
+            logger.warning(
+                "SAM 3.1 point prompt failed (%s); falling back to %s",
+                exc,
+                _SAM2_POINT_FALLBACK,
+            )
+            factory.offload_sam3_only()
+            mask = sam2_tasks.segment_from_points(
+                factory.get_sam2_point_helper(_SAM2_POINT_FALLBACK),
+                image_rgb,
+                points_xy,
+                labels,
+            )
+            return (
+                mask,
+                "SAM 3.1 click mode is unavailable on this build — used SAM 2.1 Small for this click.",
+            )
+    mask = sam2_tasks.segment_from_points(
+        factory.get_sam2(), image_rgb, points_xy, labels
+    )
+    return mask, None
 
 
 def label_instance_prompts(

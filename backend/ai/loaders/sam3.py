@@ -8,6 +8,7 @@ from typing import Any
 import torch
 
 from backend.ai.registry import SAM3_MODELS, Sam3Spec
+from backend.ai.sam3_platform import ensure_sam3_importable
 from backend.config import CHECKPOINTS_DIR
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ class Sam3ModelHandle:
         if self.model is not None:
             return
 
+        ensure_sam3_importable()
         from sam3.model.sam3_image_processor import Sam3Processor
         from sam3.model_builder import build_sam3_image_model
 
