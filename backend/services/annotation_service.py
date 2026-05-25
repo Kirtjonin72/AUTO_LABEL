@@ -34,6 +34,8 @@ class AnnotationService:
         if not has_images_dir:
             builder = self._load_or_create_builder(paths)
             mode = infer_annotation_mode(builder.data)
+            annotation_count = len(builder.data.get("annotations") or [])
+            stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
             response = {
                 "type": "dataset_loaded",
                 "output_dir": str(paths.export_dir),
@@ -42,14 +44,15 @@ class AnnotationService:
                 "export_dir": str(paths.export_dir),
                 "images": [],
                 "categories": builder.data.get("categories") or [],
-                "has_labels": bool(builder.data.get("annotations")),
+                "has_labels": annotation_count > 0,
+                "annotation_count": annotation_count,
                 "imported_yolo": False,
                 "annotation_mode": mode,
-                "export_formats": list((builder.data.get("info") or {}).get("export_formats") or []),
+                "export_formats": stored_formats,
                 "needs_images_dir": True,
-                "has_exports": has_existing_exports(
+                "has_exports": annotation_count > 0 and has_existing_exports(
                     paths.export_dir,
-                    list((builder.data.get("info") or {}).get("export_formats") or ["yolo"]),
+                    stored_formats,
                 ),
             }
             if paths.project_id:
@@ -61,6 +64,8 @@ class AnnotationService:
         builder, images_dir, imported_yolo = self._ensure_dataset(paths)
         images = self._list_images(paths, images_dir, builder)
         mode = infer_annotation_mode(builder.data)
+        annotation_count = len(builder.data.get("annotations") or [])
+        stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
 
         response = {
             "type": "dataset_loaded",
@@ -70,14 +75,15 @@ class AnnotationService:
             "export_dir": str(paths.export_dir),
             "images": images,
             "categories": builder.data.get("categories") or [],
-            "has_labels": bool(builder.data.get("annotations")),
+            "has_labels": annotation_count > 0,
+            "annotation_count": annotation_count,
             "imported_yolo": imported_yolo,
             "annotation_mode": mode,
-            "export_formats": list((builder.data.get("info") or {}).get("export_formats") or []),
+            "export_formats": stored_formats,
             "needs_images_dir": False,
-            "has_exports": has_existing_exports(
+            "has_exports": annotation_count > 0 and has_existing_exports(
                 paths.export_dir,
-                list((builder.data.get("info") or {}).get("export_formats") or ["yolo"]),
+                stored_formats,
             ),
         }
         if paths.project_id:
@@ -118,6 +124,38 @@ class AnnotationService:
             "height": height,
             "image_path": str(image_path),
             "annotations": annotations,
+        }
+
+    def load_all_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        builder, _, _ = self._ensure_dataset(paths)
+        categories = {
+            int(category["id"]): str(category["name"])
+            for category in builder.data.get("categories") or []
+        }
+        annotations_by_file: dict[str, list[dict[str, Any]]] = {}
+        total = 0
+        for image in builder.data.get("images") or []:
+            file_name = str(image.get("file_name") or "")
+            if not file_name:
+                continue
+            width = int(image["width"])
+            height = int(image["height"])
+            image_id = int(image["id"])
+            items = self._annotations_for_image(
+                builder,
+                image_id=image_id,
+                width=width,
+                height=height,
+                categories=categories,
+            )
+            annotations_by_file[file_name] = items
+            total += len(items)
+
+        return {
+            "type": "all_annotations_loaded",
+            "annotations_by_file": annotations_by_file,
+            "annotation_count": total,
         }
 
     def create_annotation(
@@ -418,7 +456,11 @@ class AnnotationService:
             if int(ann["id"]) != annotation_id
         ]
         self._save_edits(paths, builder)
-        return {"type": "annotation_deleted", "annotation_id": annotation_id}
+        return {
+            "type": "annotation_deleted",
+            "annotation_id": annotation_id,
+            "annotation_count": len(builder.data.get("annotations") or []),
+        }
 
     def _ensure_dataset(self, paths: DatasetPaths) -> tuple[CocoBuilder, Path, bool]:
         if paths.images_dir is None or not paths.images_dir.is_dir():
@@ -541,6 +583,13 @@ class AnnotationService:
         paths = resolve_dataset_paths(payload)
         export_formats = payload.get("export_formats")
         builder, _, _ = self._ensure_dataset(paths)
+        annotation_count = len(builder.data.get("annotations") or [])
+        if annotation_count == 0:
+            return {
+                "type": "error",
+                "message": "No labels to export. Create annotations in the editor first.",
+            }
+
         editor_mode = infer_annotation_mode(builder.data)
         stored = list((builder.data.get("info") or {}).get("export_formats") or [])
         formats = normalize_export_formats(
@@ -560,9 +609,11 @@ class AnnotationService:
             removed = purge_stray_annotations(paths)
         return {
             "type": "exports_synced",
+            "export_dir": str(paths.export_dir),
             "export_formats": formats,
             "export": export_summary,
-            "has_exports": True,
+            "annotation_count": annotation_count,
+            "has_exports": has_existing_exports(paths.export_dir, formats),
             "removed_stray_annotations": removed,
         }
 

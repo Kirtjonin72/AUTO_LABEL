@@ -142,15 +142,6 @@ class ProjectService:
             return None
         return cover_name
 
-    def refresh_cover(self, project_id: str) -> dict[str, Any]:
-        project = self._read_project(project_id)
-        project_dir = self._project_dir(project_id)
-        images_dir = self._resolve_images_dir(project)
-        cover_name = self._make_cover(images_dir, project_dir) if images_dir else None
-        project["cover_file"] = cover_name
-        self._write_project(project)
-        return self._public_view(project)
-
     def create_project(
         self,
         *,
@@ -268,10 +259,6 @@ class ProjectService:
                 continue
 
         return {"type": "projects_list", "projects": projects}
-
-    def get_project(self, project_id: str) -> dict[str, Any]:
-        project = self._read_project(project_id)
-        return {"type": "project_loaded", "project": self._public_view(project)}
 
     def delete_project(self, project_id: str) -> dict[str, Any]:
         project_dir = self._project_dir(project_id)

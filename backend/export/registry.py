@@ -18,7 +18,7 @@ EXPORT_FORMAT_LABELS: dict[str, str] = {
     VOC: "Pascal VOC XML — one .xml per image with pixel bboxes",
     SEMANTIC_PNG: "Semantic PNG — train indices + *_preview.png (visible colors)",
     RLE: "RLE JSON — COCO-style run-length encoding in annotations_rle.json",
-    BINARY_MASKS: "Binary masks — one PNG per instance under instance_masks/",
+    BINARY_MASKS: "Binary masks — one numbered PNG per image under instance_masks/",
     PANOPTIC_COCO: "COCO Panoptic — RGB-encoded PNG + panoptic.json",
 }
 
@@ -133,6 +133,10 @@ def has_existing_exports(export_dir: Path, formats: list[str]) -> bool:
             continue
         if path.is_dir():
             for entry in path.rglob("*"):
-                if entry.is_file() and entry.name != "class_index.txt":
-                    return True
+                if not entry.is_file():
+                    continue
+                name = entry.name.lower()
+                if name in {"class_index.txt", "classes_yolo.txt", "classes.txt"}:
+                    continue
+                return True
     return False

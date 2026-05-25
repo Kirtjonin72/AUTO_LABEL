@@ -7,13 +7,16 @@ from pathlib import Path
 from typing import Any
 
 from backend.ai.factory import AIEngineFactory
+from backend.export.coco_builder import CocoBuilder
 from backend.export.dispatcher import export_dataset
-from backend.services.annotation_mode import set_annotation_mode
 from backend.pipelines.detection import run_detection_pipeline
 from backend.pipelines.instance import run_instance_pipeline
 from backend.pipelines.panoptic import run_panoptic_pipeline
 from backend.pipelines.semantic import run_semantic_pipeline
+from backend.services.annotation_mode import set_annotation_mode
+from backend.services.project_service import ProjectService
 from backend.services.project_storage import purge_stray_annotations
+from backend.services.types import PipelineRequest
 from backend.utils.image_io import collect_image_paths, with_numbered_names
 
 logger = logging.getLogger(__name__)
@@ -78,8 +81,6 @@ class PipelineService:
             else output_dir / "annotations.json"
         )
         if ann_path.is_file():
-            from backend.export.coco_builder import CocoBuilder
-
             dataset_builder = CocoBuilder.from_file(ann_path)
 
         for index, item in enumerate(items, start=1):
@@ -124,8 +125,6 @@ class PipelineService:
         await asyncio.to_thread(dataset_builder.save, ann_path)
         export_summary["coco_master"] = str(ann_path)
         if request.project_id:
-            from backend.services.project_service import ProjectService
-
             paths = ProjectService().dataset_paths(request.project_id)
             removed = await asyncio.to_thread(purge_stray_annotations, paths)
             if removed:

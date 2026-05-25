@@ -18,10 +18,6 @@ def _encode_panoptic_id(segment_id: int) -> tuple[int, int, int]:
     return r, g, b
 
 
-def _decode_panoptic_id(r: int, g: int, b: int) -> int:
-    return int(r + g * 256 + b * 65536)
-
-
 def _panoptic_category_sets(coco: dict[str, Any]) -> tuple[set[int], set[int]]:
     info = coco.get("info") or {}
     panoptic = info.get("panoptic") or {}

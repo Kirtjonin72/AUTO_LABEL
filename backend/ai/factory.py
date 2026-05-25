@@ -100,16 +100,6 @@ class AIEngineFactory:
         self._offload_florence()
         self._offload_segmentation()
 
-    def status(self) -> dict[str, Any]:
-        return {
-            "config": self._config.to_dict(),
-            "loaded": {
-                "florence": self._florence is not None and self._florence.model is not None,
-                "sam2": self._sam2 is not None and self._sam2.predictor is not None,
-                "sam3": self._sam3 is not None and self._sam3.model is not None,
-            },
-        }
-
     def _resolve_device(self) -> str:
         if self._config.device == "cuda" and torch.cuda.is_available():
             return "cuda"

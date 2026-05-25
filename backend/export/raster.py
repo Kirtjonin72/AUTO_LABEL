@@ -67,21 +67,31 @@ def rasterize_segmentation(
     width: int | None = None,
     height: int | None = None,
 ) -> None:
-    for poly in iter_segmentation_polygons(
+    polys = iter_segmentation_polygons(
         segmentation,
         width=width,
         height=height,
-    ):
+    )
+    if not polys:
+        return
+
+    mask_height, mask_width = mask.shape[:2]
+    contours: list[np.ndarray] = []
+    for poly in polys:
         points = np.array(poly, dtype=np.float32).reshape(-1, 2).astype(np.int32)
         if points.shape[0] < 3:
             continue
-        temp = np.zeros_like(mask)
-        cv2.fillPoly(temp, [points], 255)
-        signed_area = cv2.contourArea(points, oriented=True)
-        if signed_area >= 0:
-            cv2.bitwise_or(mask, temp, dst=mask)
-        else:
-            cv2.bitwise_and(mask, cv2.bitwise_not(temp), dst=mask)
+        points[:, 0] = np.clip(points[:, 0], 0, max(0, mask_width - 1))
+        points[:, 1] = np.clip(points[:, 1], 0, max(0, mask_height - 1))
+        contours.append(points)
+
+    if not contours:
+        return
+
+    # One fillPoly call applies even-odd across all parts (outer + holes).
+    layer = np.zeros_like(mask)
+    cv2.fillPoly(layer, contours, 255, lineType=cv2.LINE_8)
+    cv2.bitwise_or(mask, layer, dst=mask)
 
 
 def rasterize_annotation(

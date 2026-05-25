@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 
 from backend.export.raster import build_instance_masks
 
@@ -18,7 +19,6 @@ def export_coco_to_binary_masks(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     files_written = 0
-    image_dirs = 0
     for image in coco.get("images") or []:
         image_id = int(image["id"])
         file_name = str(image.get("file_name", ""))
@@ -33,18 +33,31 @@ def export_coco_to_binary_masks(
         if not instance_masks:
             continue
 
-        image_dir = output_dir / Path(file_name).stem
-        image_dir.mkdir(parents=True, exist_ok=True)
-        image_dirs += 1
+        stem = Path(file_name).stem
+        out_path = output_dir / f"{stem}.png"
 
-        for ann_id, category_id, mask in instance_masks:
-            out_path = image_dir / f"ann_{ann_id}_cat_{category_id}.png"
-            if not cv2.imwrite(str(out_path), mask):
-                raise OSError(f"Failed to write binary mask: {out_path}")
-            files_written += 1
+        if len(instance_masks) == 1:
+            mask = instance_masks[0][2]
+        else:
+            indexed = np.zeros((height, width), dtype=np.uint16)
+            for index, (_, _, mask) in enumerate(instance_masks, start=1):
+                indexed[mask > 0] = index
+            mask = indexed
+
+        if mask.dtype != np.uint8:
+            if int(mask.max(initial=0)) <= 255:
+                mask = mask.astype(np.uint8)
+            else:
+                if not cv2.imwrite(str(out_path), mask.astype(np.uint16)):
+                    raise OSError(f"Failed to write binary mask: {out_path}")
+                files_written += 1
+                continue
+
+        if not cv2.imwrite(str(out_path), mask):
+            raise OSError(f"Failed to write binary mask: {out_path}")
+        files_written += 1
 
     return {
         "dir": str(output_dir),
-        "image_dirs": image_dirs,
         "files_written": files_written,
     }

@@ -1,10 +1,1 @@
-from backend.services.agent_service import AgentRequest, GlobalMiningAgent
-from backend.services.pipeline_service import PipelineService
-from backend.services.types import PipelineRequest
-
-__all__ = [
-    "AgentRequest",
-    "GlobalMiningAgent",
-    "PipelineRequest",
-    "PipelineService",
-]
+"""Package barrel — import submodules directly in application code."""

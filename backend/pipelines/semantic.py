@@ -14,17 +14,6 @@ from backend.services.types import PipelineRequest
 from backend.utils.image_io import load_bgr_image, load_rgb_image
 
 
-def _match_category_id(categories: list[dict[str, Any]], label: str) -> int | None:
-    normalized = label.strip().lower()
-    for cat in categories:
-        if str(cat["name"]).strip().lower() == normalized:
-            return int(cat["id"])
-    for cat in categories:
-        if normalized in str(cat["name"]).strip().lower():
-            return int(cat["id"])
-    return None
-
-
 def run_semantic_pipeline(
     factory: AIEngineFactory,
     request: PipelineRequest,
