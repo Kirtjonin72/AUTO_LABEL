@@ -66,12 +66,16 @@ def handle_project_command(
 
     if command == "update_project":
         try:
-            return projects.update_project(
-                str(payload["project_id"]),
-                name=payload.get("name"),
-                images_dir=payload.get("images_dir"),
-                export_dir=payload.get("export_dir"),
-            )
+            kwargs: dict[str, Any] = {
+                "name": payload.get("name"),
+                "images_dir": payload.get("images_dir"),
+                "export_dir": payload.get("export_dir"),
+            }
+            if "cover_image_path" in payload:
+                kwargs["cover_image_path"] = payload.get("cover_image_path")
+            if payload.get("reset_cover"):
+                kwargs["reset_cover"] = True
+            return projects.update_project(str(payload["project_id"]), **kwargs)
         except (KeyError, ValueError, FileNotFoundError) as exc:
             return {"type": "error", "message": str(exc)}
 

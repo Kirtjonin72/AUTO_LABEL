@@ -14,15 +14,18 @@ from backend.ai.segmentation_tasks import preload_segmentation_model
 from backend.config import (
     IMAGENET_HF_PREFETCH,
     IMAGENET_HF_PREFETCH_MAX,
-    MINING_CONCURRENCY,
     MINING_MAX_SEARCH_BATCHES,
     RETRIEVAL_BATCH_MULTIPLIER,
 )
 from backend.mining.downloader import purge_directory
 from backend.mining.imagenet import _prefetch_buffer_for, prefetch_hf_candidates
-from backend.mining.search import available_search_backends, missing_backends_message
 from backend.retrieval.pipeline import PipelineProgress, SmartRetrievalPipeline
-from backend.retrieval.registry import select_sources, source_display_label, source_plan_message
+from backend.retrieval.registry import (
+    available_source_names,
+    missing_sources_message,
+    select_sources,
+    source_plan_message,
+)
 from backend.retrieval.validator import FlorenceValidator
 from backend.services.pipeline_service import PipelineService
 from backend.services.types import PipelineMode
@@ -50,8 +53,6 @@ class AgentRequest:
     stuff_prompt: str = ""
     export_formats: list[str] = field(default_factory=lambda: ["yolo"])
     search_backends: list[str] = field(default_factory=list)
-    objects_clause: str = ""
-    concurrency: int = MINING_CONCURRENCY
     project_id: str | None = None
     images_dir: str | None = None
     export_dir: str | None = None
@@ -77,8 +78,6 @@ class AgentRequest:
             stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
             export_formats=list(payload.get("export_formats") or ["yolo"]),
             search_backends=list(payload.get("search_backends") or []),
-            objects_clause=str(payload.get("objects_clause", "")).strip(),
-            concurrency=max(1, int(payload.get("concurrency", MINING_CONCURRENCY))),
             project_id=str(payload["project_id"]) if payload.get("project_id") else None,
             images_dir=str(payload["images_dir"]).strip() if payload.get("images_dir") else None,
             export_dir=str(payload["export_dir"]).strip() if payload.get("export_dir") else None,
@@ -135,9 +134,9 @@ class GlobalMiningAgent:
                     {"detection_model": request.engine_config["detection_model"]}
                 )
 
-        search_backends = request.search_backends or available_search_backends()
+        search_backends = request.search_backends or available_source_names()
         if not search_backends:
-            yield {"type": "error", "message": missing_backends_message()}
+            yield {"type": "error", "message": missing_sources_message()}
             return
 
         probe_cache = Path(tempfile.mkdtemp(prefix="autolabel_source_plan_"))
@@ -405,14 +404,12 @@ class GlobalMiningAgent:
                 cache_dir=cache_dir,
                 images_dir=images_dir,
                 batch_multiplier=RETRIEVAL_BATCH_MULTIPLIER,
-                concurrency=1,
                 max_batches_per_source=MINING_MAX_SEARCH_BATCHES,
             )
 
             verified_paths, scanned_count = await run_in_ai_thread(
                 pipeline.run,
                 request.prompt,
-                request.objects_clause or request.prompt,
                 request.total_images,
                 on_progress,
             )

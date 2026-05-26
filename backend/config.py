@@ -37,7 +37,6 @@ IMAGENET_ENABLE_HF = os.getenv("IMAGENET_ENABLE_HF", "true").strip().lower() in 
     "yes",
 }
 IMAGENET_HF_DATASET = os.getenv("IMAGENET_HF_DATASET", "ILSVRC/imagenet-1k").strip()
-MINING_CONCURRENCY = max(1, int(os.getenv("MINING_CONCURRENCY", "2")))
 MINING_SEARCH_BATCH_SIZE = max(10, int(os.getenv("MINING_SEARCH_BATCH_SIZE", "15")))
 MINING_MAX_SEARCH_BATCHES = max(1, int(os.getenv("MINING_MAX_SEARCH_BATCHES", "20")))
 RETRIEVAL_BATCH_MULTIPLIER = max(1, int(os.getenv("RETRIEVAL_BATCH_MULTIPLIER", "3")))

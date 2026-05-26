@@ -9,7 +9,11 @@ import numpy as np
 from backend.ai.masks import normalize_flat_coords
 from backend.export.coco_builder import CocoBuilder
 from backend.export.dispatcher import export_dataset
-from backend.export.registry import has_existing_exports, normalize_export_formats
+from backend.export.registry import (
+    has_existing_exports,
+    list_existing_export_formats,
+    normalize_export_formats,
+)
 from backend.export.yolo_import import _read_class_names, import_yolo_label_file
 from backend.utils.coords import (
     bbox_xywh_pixels_from_xyxy_norm,
@@ -36,6 +40,13 @@ class AnnotationService:
             mode = infer_annotation_mode(builder.data)
             annotation_count = len(builder.data.get("annotations") or [])
             stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
+            allowed_formats = list(
+                normalize_export_formats(stored_formats, editor_mode=mode)
+            )
+            existing_formats = list_existing_export_formats(
+                paths.export_dir,
+                allowed_formats,
+            )
             response = {
                 "type": "dataset_loaded",
                 "output_dir": str(paths.export_dir),
@@ -49,6 +60,7 @@ class AnnotationService:
                 "imported_yolo": False,
                 "annotation_mode": mode,
                 "export_formats": stored_formats,
+                "existing_export_formats": existing_formats,
                 "needs_images_dir": True,
                 "has_exports": annotation_count > 0 and has_existing_exports(
                     paths.export_dir,
@@ -66,6 +78,8 @@ class AnnotationService:
         mode = infer_annotation_mode(builder.data)
         annotation_count = len(builder.data.get("annotations") or [])
         stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
+        allowed_formats = list(normalize_export_formats(stored_formats, editor_mode=mode))
+        existing_formats = list_existing_export_formats(paths.export_dir, allowed_formats)
 
         response = {
             "type": "dataset_loaded",
@@ -80,6 +94,7 @@ class AnnotationService:
             "imported_yolo": imported_yolo,
             "annotation_mode": mode,
             "export_formats": stored_formats,
+            "existing_export_formats": existing_formats,
             "needs_images_dir": False,
             "has_exports": annotation_count > 0 and has_existing_exports(
                 paths.export_dir,
@@ -614,6 +629,10 @@ class AnnotationService:
             "type": "exports_synced",
             "export_dir": str(paths.export_dir),
             "export_formats": formats,
+            "existing_export_formats": list_existing_export_formats(
+                paths.export_dir,
+                formats,
+            ),
             "export": export_summary,
             "annotation_count": annotation_count,
             "has_exports": has_existing_exports(paths.export_dir, formats),

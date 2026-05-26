@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
-
-ExportFormat = str
 
 # Stable format IDs sent over WebSocket / stored in export_formats.
 YOLO = "yolo"
@@ -93,8 +90,6 @@ def allowed_formats(
 
 
 def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
-    from pathlib import Path
-
     base = Path(root)
     paths: dict[str, str] = {
         "coco_master": str(base / "annotations.json"),
@@ -115,21 +110,30 @@ def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
 
 
 def has_existing_exports(export_dir: Path, formats: list[str]) -> bool:
-    if not export_dir.is_dir() or not formats:
-        return False
+    return bool(list_existing_export_formats(export_dir, formats))
 
-    for fmt in formats:
-        path = Path(export_summary_paths(str(export_dir), [fmt]).get(fmt, ""))
-        if not path:
+
+def list_existing_export_formats(
+    export_dir: Path,
+    formats: list[str] | None = None,
+) -> list[str]:
+    if not export_dir.is_dir():
+        return []
+
+    allowed = list(formats or EXPORT_FORMAT_LABELS)
+    existing: list[str] = []
+    for fmt in allowed:
+        path_value = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
+        if not path_value:
             continue
+        path = Path(path_value)
         if fmt == RLE:
             if path.is_file() and path.stat().st_size > 2:
-                return True
+                existing.append(fmt)
             continue
         if fmt == PANOPTIC_COCO:
-            panoptic_json = path / "panoptic.json"
-            if panoptic_json.is_file():
-                return True
+            if (path / "panoptic.json").is_file():
+                existing.append(fmt)
             continue
         if path.is_dir():
             for entry in path.rglob("*"):
@@ -138,5 +142,6 @@ def has_existing_exports(export_dir: Path, formats: list[str]) -> bool:
                 name = entry.name.lower()
                 if name in {"class_index.txt", "classes_yolo.txt", "classes.txt"}:
                     continue
-                return True
-    return False
+                existing.append(fmt)
+                break
+    return existing

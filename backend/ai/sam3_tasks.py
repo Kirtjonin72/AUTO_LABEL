@@ -91,32 +91,6 @@ def segment_from_text(
     return segments
 
 
-def segment_from_boxes(
-    handle: Sam3ModelHandle,
-    image_rgb: np.ndarray,
-    boxes_xyxy: list[tuple[float, float, float, float]],
-) -> list[np.ndarray]:
-    if not boxes_xyxy:
-        return []
-
-    interactive = handle.model.inst_interactive_predictor
-    if interactive is None:
-        raise RuntimeError("SAM 3.1 interactive predictor is not available")
-
-    interactive.set_image(image_rgb)
-    masks: list[np.ndarray] = []
-    for box in boxes_xyxy:
-        box_array = np.array(box, dtype=np.float32)
-        with _sam3_inference_context(handle.device), torch.inference_mode():
-            pred_masks, _, _ = interactive.predict(
-                box=box_array,
-                multimask_output=False,
-            )
-        best = pred_masks[0] if pred_masks.ndim == 3 else pred_masks
-        masks.append(_to_uint8_mask(_tensor_to_numpy(best)))
-    return masks
-
-
 def segment_from_points(
     handle: Sam3ModelHandle,
     image_rgb: np.ndarray,

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 
 from backend.config import PROJECTS_DIR
 from backend.services.annotation_mode import set_annotation_mode
@@ -121,10 +122,15 @@ class ProjectService:
         images = list_sorted_images(images_dir)
         if not images:
             return None
-        source = images[0]
-        bgr = cv2.imread(str(source), cv2.IMREAD_COLOR)
-        if bgr is None:
+        return self._set_cover_from_file(images[0], project_dir)
+
+    def _set_cover_from_file(self, source: Path, project_dir: Path) -> str | None:
+        if not source.is_file():
             return None
+
+        bgr = self._read_bgr_image(source)
+        if bgr is None:
+            raise ValueError(f"Could not read image for cover: {source}")
 
         height, width = bgr.shape[:2]
         max_side = 480
@@ -139,8 +145,21 @@ class ProjectService:
         cover_name = "cover.jpg"
         cover_path = project_dir / cover_name
         if not cv2.imwrite(str(cover_path), bgr):
-            return None
+            raise ValueError(f"Could not write cover image to {cover_path}")
         return cover_name
+
+    @staticmethod
+    def _read_bgr_image(source: Path) -> np.ndarray | None:
+        bgr = cv2.imread(str(source), cv2.IMREAD_COLOR)
+        if bgr is not None:
+            return bgr
+        try:
+            payload = np.fromfile(str(source), dtype=np.uint8)
+        except OSError:
+            return None
+        if payload.size == 0:
+            return None
+        return cv2.imdecode(payload, cv2.IMREAD_COLOR)
 
     def create_project(
         self,
@@ -197,6 +216,8 @@ class ProjectService:
         name: str | None = None,
         images_dir: str | None = None,
         export_dir: str | None = None,
+        cover_image_path: str | None = None,
+        reset_cover: bool | None = None,
     ) -> dict[str, Any]:
         project = self._read_project(project_id)
         project_dir = self._project_dir(project_id)
@@ -214,11 +235,13 @@ class ProjectService:
                 if not images_path.is_dir():
                     raise FileNotFoundError(f"Images folder not found: {images_path}")
                 project["images_dir"] = str(images_path.resolve())
-                cover_name = self._make_cover(images_path, project_dir)
-                project["cover_file"] = cover_name
+                if not project.get("cover_custom"):
+                    cover_name = self._make_cover(images_path, project_dir)
+                    project["cover_file"] = cover_name
             else:
                 project["images_dir"] = ""
                 project["cover_file"] = None
+                project["cover_custom"] = False
                 cover_path = project_dir / "cover.jpg"
                 if cover_path.is_file():
                     cover_path.unlink()
@@ -230,6 +253,27 @@ class ProjectService:
             export_path = Path(raw)
             export_path.mkdir(parents=True, exist_ok=True)
             project["export_dir"] = str(export_path.resolve())
+
+        if reset_cover:
+            project["cover_custom"] = False
+            images_path = self._resolve_images_dir(project)
+            if images_path is not None and images_path.is_dir():
+                project["cover_file"] = self._make_cover(images_path, project_dir)
+            else:
+                project["cover_file"] = None
+                cover_path = project_dir / "cover.jpg"
+                if cover_path.is_file():
+                    cover_path.unlink()
+
+        if cover_image_path is not None:
+            raw = cover_image_path.strip()
+            if not raw:
+                raise ValueError("Cover image path cannot be empty")
+            source = Path(raw)
+            if not source.is_file():
+                raise FileNotFoundError(f"Cover image not found: {source}")
+            project["cover_file"] = self._set_cover_from_file(source, project_dir)
+            project["cover_custom"] = True
 
         self._write_project(project)
         if images_dir is not None or export_dir is not None:
@@ -276,10 +320,12 @@ class ProjectService:
 
         cover_file = project.get("cover_file")
         cover_path = None
+        cover_revision = None
         if cover_file:
             candidate = project_dir / str(cover_file)
             if candidate.is_file():
                 cover_path = str(candidate)
+                cover_revision = int(candidate.stat().st_mtime * 1000)
 
         image_count = len(list_sorted_images(images_dir)) if has_images_dir else 0
         annotations_path = project_dir / "annotations.json"
@@ -299,6 +345,7 @@ class ProjectService:
             "annotations_dir": str(project_dir),
             "annotation_mode": str(project.get("annotation_mode") or "bbox"),
             "cover_path": cover_path,
+            "cover_revision": cover_revision,
             "image_count": image_count,
             "has_labels": has_labels,
             "has_images_dir": has_images_dir,
