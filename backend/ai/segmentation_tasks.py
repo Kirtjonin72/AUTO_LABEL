@@ -38,6 +38,19 @@ def preload_segmentation_model(factory: AIEngineFactory) -> None:
         factory.get_sam2()
 
 
+def preload_labeling_models(factory: AIEngineFactory, pipeline_mode: str) -> None:
+    """Load segmentation and, when needed, Florence before auto-labeling."""
+    preload_segmentation_model(factory)
+    preload_florence_if_needed(factory, pipeline_mode)
+
+
+def preload_florence_if_needed(factory: AIEngineFactory, pipeline_mode: str) -> None:
+    if is_sam3_model(factory.config.segmentation_model or ""):
+        return
+    if pipeline_mode in {"instance", "detection", "semantic", "panoptic"}:
+        factory.get_florence()
+
+
 def segment_points(
     factory: AIEngineFactory,
     image_rgb: np.ndarray,
@@ -91,6 +104,19 @@ def label_instance_prompts(
 
     sam2 = factory.get_sam2()
     detections = _detections_for_prompt(factory, image_rgb, request, categories)
+    if not detections:
+        logger.warning(
+            "No detection boxes for prompt %r; using center-point SAM fallback",
+            request.prompt,
+        )
+        return _center_point_instance_masks(
+            sam2,
+            image_rgb,
+            categories,
+            text_prompts,
+            request.prompt,
+        )
+
     boxes = [det.bbox_xyxy for det in detections]
     masks = sam2_tasks.segment_from_boxes(sam2, image_rgb, boxes)
     labeled = []
@@ -110,6 +136,41 @@ def label_instance_prompts(
             )
         )
     return labeled
+
+
+def _center_point_instance_masks(
+    sam2: sam2_tasks.Sam2ModelHandle,
+    image_rgb: np.ndarray,
+    categories: list[dict[str, Any]],
+    text_prompts: list[str],
+    prompt: str,
+) -> list[tuple[str, int, sam2_tasks.SegmentMask]]:
+    height, width = image_rgb.shape[:2]
+    if height <= 0 or width <= 0:
+        return []
+
+    label = text_prompts[0] if text_prompts else prompt
+    category_id = _category_id_for_label(categories, label)
+    center = (width / 2, height / 2)
+    mask = sam2_tasks.segment_from_points(sam2, image_rgb, [center], [1])
+    if mask.sum() <= 0:
+        return []
+
+    ys, xs = np.where(mask > 0)
+    x1, x2 = float(xs.min()), float(xs.max())
+    y1, y2 = float(ys.min()), float(ys.max())
+    return [
+        (
+            label,
+            category_id,
+            sam2_tasks.SegmentMask(
+                mask=mask,
+                score=1.0,
+                bbox_xyxy=(x1, y1, x2, y2),
+                label=label,
+            ),
+        )
+    ]
 
 
 def label_semantic_prompts(

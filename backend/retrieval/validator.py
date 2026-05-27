@@ -1,65 +1,35 @@
 from __future__ import annotations
 
 import logging
-import re
-from pathlib import Path
 
-from backend.ai.factory import AIEngineFactory
-from backend.ai.florence_tasks import numpy_rgb_to_pil, open_vocabulary_detection
-from backend.utils.image_io import load_bgr_image, load_rgb_image
+from backend.retrieval.clip_scorer import ClipScorer
 
 logger = logging.getLogger(__name__)
 
 
-def parse_detection_tags(tags_to_find: str) -> list[str]:
-    """Split a natural-language or dotted tag clause into Florence class names."""
-    normalized = tags_to_find.strip()
-    if not normalized:
-        return []
+class ClipValidator:
+    """Applies a precomputed CLIP score threshold (no second inference pass)."""
 
-    parts = re.split(r"[.,;|]+", normalized)
-    tags = [part.strip() for part in parts if part.strip()]
-    if tags:
-        return tags
+    def __init__(self, clip_scorer: ClipScorer | None) -> None:
+        self._threshold = clip_scorer.threshold if clip_scorer is not None else 0.0
+        self._confirmed = 0
+        self._rejected = 0
 
-    tokens = [token for token in normalized.split() if len(token) >= 3]
-    return tokens or [normalized]
+    @property
+    def threshold(self) -> float:
+        return self._threshold
 
+    def stats(self) -> tuple[int, int]:
+        return self._confirmed, self._rejected
 
-class FlorenceValidator:
-    """Precision filter using Florence-2 open-vocabulary detection."""
+    def accepts_score(self, score: float, *, path_name: str = "") -> bool:
+        if score >= self._threshold:
+            self._confirmed += 1
+            if path_name:
+                logger.info("Accepted %s (score=%.3f)", path_name, score)
+            return True
 
-    def __init__(self, factory: AIEngineFactory) -> None:
-        self._factory = factory
-
-    def validate_image(self, image_path: str, tags_to_find: str) -> bool:
-        """
-        Return True when Florence-2 detects at least one requested tag in the image.
-
-        Uses ``<OPEN_VOCABULARY_DETECTION>``; non-empty ``bboxes`` means valid.
-        """
-        path = Path(image_path)
-        if not path.is_file() and not image_path.startswith(("http://", "https://")):
-            logger.debug("Skipping missing image path: %s", image_path)
-            return False
-
-        class_names = parse_detection_tags(tags_to_find)
-        if not class_names:
-            logger.warning("No detection tags parsed from %r", tags_to_find)
-            return False
-
-        try:
-            bgr = load_bgr_image(path)
-            rgb = load_rgb_image(None, bgr)
-            pil_image = numpy_rgb_to_pil(rgb)
-        except Exception as exc:
-            logger.debug("Could not read image %s: %s", path.name, exc)
-            return False
-
-        try:
-            florence = self._factory.get_florence()
-            detections = open_vocabulary_detection(florence, pil_image, class_names)
-            return len(detections) > 0
-        except Exception as exc:
-            logger.warning("Florence validation failed for %s: %s", path.name, exc)
-            return False
+        self._rejected += 1
+        if path_name:
+            logger.debug("Rejected %s (score=%.3f < %.3f)", path_name, score, self._threshold)
+        return False

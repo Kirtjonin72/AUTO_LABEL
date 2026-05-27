@@ -9,6 +9,7 @@ from backend.ai.factory import AIEngineFactory
 from backend.ai.florence_tasks import Detection, numpy_rgb_to_pil, open_vocabulary_detection, phrase_grounding
 from backend.pipelines.io import save_pipeline_image
 from backend.export.coco_builder import CocoBuilder
+from backend.pipelines.detection_prompts import detection_prompt_variants
 from backend.pipelines.prompts import prompts_for_request
 from backend.services.types import PipelineRequest
 from backend.utils.image_io import load_bgr_image, load_rgb_image
@@ -39,9 +40,23 @@ def _detections_for_prompt(
 ) -> list[Detection]:
     florence = factory.get_florence()
     pil_image = numpy_rgb_to_pil(image_rgb)
-    if request.prompt.strip():
-        return phrase_grounding(florence, pil_image, request.prompt)
-    class_names = [str(c["name"]) for c in categories]
+    prompt_variants = detection_prompt_variants(request.prompt)
+    if not prompt_variants:
+        prompt_variants = prompts_for_request(request) or [
+            str(category["name"]) for category in categories
+        ]
+
+    for candidate in prompt_variants:
+        detections = phrase_grounding(florence, pil_image, candidate)
+        if detections:
+            return detections
+
+    for candidate in prompt_variants:
+        detections = open_vocabulary_detection(florence, pil_image, [candidate])
+        if detections:
+            return detections
+
+    class_names = prompts_for_request(request) or prompt_variants
     return open_vocabulary_detection(florence, pil_image, class_names)
 
 

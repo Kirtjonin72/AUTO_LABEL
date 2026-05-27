@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 # Stable format IDs sent over WebSocket / stored in export_formats.
@@ -109,6 +111,42 @@ def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
     return paths
 
 
+_SKIP_FILENAMES = {"class_index.txt", "classes_yolo.txt", "classes.txt"}
+
+
+def _dir_has_export_files(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if entry.is_file(follow_symlinks=False):
+                        if entry.name.lower() not in _SKIP_FILENAMES:
+                            return True
+                    elif entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+        except OSError:
+            continue
+    return False
+
+
+def _format_has_artifacts(path: Path, fmt: str) -> bool:
+    if fmt == RLE:
+        return path.is_file() and path.stat().st_size > 2
+    if fmt == PANOPTIC_COCO:
+        return (path / "panoptic.json").is_file()
+    if fmt == YOLO and path.is_dir():
+        for entry in path.iterdir():
+            if entry.is_file() and entry.suffix.lower() == ".txt":
+                if entry.name.lower() not in _SKIP_FILENAMES:
+                    return True
+        return False
+    return _dir_has_export_files(path)
+
+
 def has_existing_exports(export_dir: Path, formats: list[str]) -> bool:
     return bool(list_existing_export_formats(export_dir, formats))
 
@@ -127,21 +165,21 @@ def list_existing_export_formats(
         if not path_value:
             continue
         path = Path(path_value)
-        if fmt == RLE:
-            if path.is_file() and path.stat().st_size > 2:
-                existing.append(fmt)
-            continue
-        if fmt == PANOPTIC_COCO:
-            if (path / "panoptic.json").is_file():
-                existing.append(fmt)
-            continue
-        if path.is_dir():
-            for entry in path.rglob("*"):
-                if not entry.is_file():
-                    continue
-                name = entry.name.lower()
-                if name in {"class_index.txt", "classes_yolo.txt", "classes.txt"}:
-                    continue
-                existing.append(fmt)
-                break
+        if _format_has_artifacts(path, fmt):
+            existing.append(fmt)
     return existing
+
+
+def remove_export_format_files(export_dir: Path, fmt: str) -> bool:
+    """Delete on-disk artifacts for a single export format."""
+    path_value = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
+    if not path_value:
+        return False
+    path = Path(path_value)
+    if path.is_dir():
+        shutil.rmtree(path)
+        return True
+    if path.is_file():
+        path.unlink(missing_ok=True)
+        return True
+    return False

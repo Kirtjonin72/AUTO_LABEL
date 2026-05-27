@@ -31,6 +31,8 @@ _PIPELINE_RUNNERS = {
 
 
 class PipelineService:
+    _PIPELINE_SAVE_EVERY = 100
+
     def __init__(self, factory: AIEngineFactory) -> None:
         self._factory = factory
 
@@ -112,7 +114,8 @@ class PipelineService:
                 dataset_builder = item_builder
             else:
                 dataset_builder.merge(item_builder)
-            await asyncio.to_thread(dataset_builder.save, ann_path)
+            if index == total or index % self._PIPELINE_SAVE_EVERY == 0:
+                await asyncio.to_thread(dataset_builder.save, ann_path)
             if index == 1:
                 set_annotation_mode(
                     dataset_builder.data,

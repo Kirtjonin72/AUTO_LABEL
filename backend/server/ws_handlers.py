@@ -129,12 +129,6 @@ def handle_annotation_command(
     if command == "get_image_annotations":
         return annotations.get_image_annotations(payload)
 
-    if command == "load_all_annotations":
-        try:
-            return annotations.load_all_annotations(payload)
-        except FileNotFoundError as exc:
-            return {"type": "error", "message": str(exc)}
-
     if command == "update_annotation":
         return annotations.update_annotation(payload)
 
@@ -156,10 +150,38 @@ def handle_annotation_command(
     if command == "delete_annotation":
         return annotations.delete_annotation(payload)
 
+    if command == "clear_image_annotations":
+        return annotations.clear_image_annotations(payload)
+
     if command == "sync_exports":
         return annotations.sync_exports(payload)
 
+    if command == "remove_export_format":
+        return annotations.remove_export_format(payload)
+
     return None
+
+
+async def handle_preload_sam(
+    payload: dict[str, Any],
+    factory: AIEngineFactory,
+) -> dict[str, Any]:
+    from backend.ai.segmentation_tasks import preload_segmentation_model
+
+    if payload.get("engine_config"):
+        factory.update_config(payload["engine_config"])
+
+    async def _run() -> None:
+        def _load() -> None:
+            preload_segmentation_model(factory)
+
+        try:
+            await run_in_ai_thread(_load)
+        except Exception:
+            logger.exception("Background SAM preload failed")
+
+    asyncio.create_task(_run())
+    return {"type": "sam_preloading"}
 
 
 async def handle_sam_point_mask(

@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.retrieval.base import BaseImageDataset
+from backend.retrieval.clip_scorer import ClipScorer
+from backend.retrieval.image_quality import filter_retrieval_candidates
 from backend.retrieval.registry import source_display_label
-from backend.retrieval.resolver import resolve_reference
-from backend.retrieval.validator import FlorenceValidator
+from backend.retrieval.resolver import resolve_references_parallel
+from backend.retrieval.validator import ClipValidator
 from backend.utils.image_io import numbered_image_name
 
 logger = logging.getLogger(__name__)
@@ -29,26 +31,32 @@ class PipelineProgress:
     detail: str
 
 
+@dataclass(frozen=True)
+class _QueuedCandidate:
+    path: Path
+    score: float
+
+
 class SmartRetrievalPipeline:
     """
-    Multi-source retrieval with Florence-2 validation and early stopping.
-
-    ``run()`` overlaps CPU candidate staging (producer thread) with GPU validation
-    (consumer on the AI thread) via a bounded queue.
+    Retrieval pipeline: stage candidates, rank with batched CLIP once per batch,
+    then accept survivors by precomputed score (no duplicate inference).
     """
 
     def __init__(
         self,
         sources: list[BaseImageDataset],
-        validator: FlorenceValidator,
+        validator: ClipValidator,
         *,
         cache_dir: Path,
         images_dir: Path,
         batch_multiplier: int = 3,
         max_batches_per_source: int = 20,
+        clip_scorer: ClipScorer | None = None,
     ) -> None:
         self._sources = [source for source in sources if source.is_available()]
         self._validator = validator
+        self._clip = clip_scorer
         self._cache_dir = cache_dir
         self._images_dir = images_dir
         self._batch_multiplier = max(1, batch_multiplier)
@@ -61,14 +69,14 @@ class SmartRetrievalPipeline:
         num_images_needed: int,
         progress_callback: Callable[[PipelineProgress], None] | None = None,
     ) -> tuple[list[Path], int]:
-        """CPU staging and GPU validation overlap via a bounded producer queue."""
+        """CPU staging and GPU CLIP ranking overlap via a bounded producer queue."""
         if num_images_needed <= 0:
             raise ValueError("num_images_needed must be positive")
 
         tags = prompt.strip()
         verified: list[Path] = []
         scanned = 0
-        stage_queue: queue.Queue[Path | object] = queue.Queue(maxsize=_STAGE_QUEUE_MAX)
+        stage_queue: queue.Queue[_QueuedCandidate | object] = queue.Queue(maxsize=_STAGE_QUEUE_MAX)
         state = {"verified": 0}
         state_lock = threading.Lock()
 
@@ -105,9 +113,13 @@ class SmartRetrievalPipeline:
                 if item is _STAGE_SENTINEL:
                     break
 
-                staged = item
+                candidate = item
                 scanned += 1
-                if self._validator.validate_image(str(staged), tags):
+                if self._validator.accepts_score(
+                    candidate.score,
+                    path_name=candidate.path.name,
+                ):
+                    staged = candidate.path
                     with state_lock:
                         if state["verified"] >= num_images_needed:
                             self._purge(staged)
@@ -138,7 +150,7 @@ class SmartRetrievalPipeline:
                         )
                     )
                 else:
-                    self._purge(staged)
+                    self._purge(candidate.path)
                     if scanned % 5 == 0:
                         with state_lock:
                             verified_count = state["verified"]
@@ -165,13 +177,31 @@ class SmartRetrievalPipeline:
                 num_images_needed,
             )
 
+        if self._clip is not None:
+            scored, filtered = self._clip.stats()
+            logger.info(
+                "CLIP ranking: scored=%s filtered=%s threshold=%.3f device=%s",
+                scored,
+                filtered,
+                self._clip.threshold,
+                self._clip.device,
+            )
+
+        confirmed, rejected = self._validator.stats()
+        if confirmed or rejected:
+            logger.info(
+                "Retrieval acceptance: confirmed=%s rejected=%s",
+                confirmed,
+                rejected,
+            )
+
         return verified, scanned
 
     def _produce_staged_candidates(
         self,
         prompt: str,
         num_images_needed: int,
-        stage_queue: queue.Queue[Path | object],
+        stage_queue: queue.Queue[_QueuedCandidate | object],
         target_reached: Callable[[], bool],
         emit: Callable[[PipelineProgress], None],
     ) -> None:
@@ -237,27 +267,59 @@ class SmartRetrievalPipeline:
                     continue
 
                 empty_batches = 0
-                for reference in fresh_candidates:
-                    if target_reached():
-                        return
+                batch_staged = resolve_references_parallel(
+                    fresh_candidates,
+                    self._cache_dir,
+                    source_name=source.name,
+                )
 
-                    cache_key = f"{source.name}_{abs(hash(reference))}"
-                    staged = resolve_reference(reference, self._cache_dir, cache_key)
-                    if staged is None:
-                        continue
+                if not batch_staged:
+                    empty_batches += 1
+                    if empty_batches >= 3:
+                        break
+                    continue
 
-                    scanned += 1
-                    stage_queue.put(staged)
+                batch_staged = filter_retrieval_candidates(batch_staged)
+                if not batch_staged:
+                    empty_batches += 1
+                    if empty_batches >= 3:
+                        break
+                    continue
+
+                empty_batches = 0
+
+                if self._clip is not None:
+                    scored = self._clip.score_batch(batch_staged, prompt)
+                    survivors = [
+                        (path, score)
+                        for path, score in scored
+                        if score >= self._clip.threshold
+                    ]
+                    survivors.sort(key=lambda item: item[1], reverse=True)
+                    survivor_paths = {path for path, _ in survivors}
+                    for staged in batch_staged:
+                        if staged not in survivor_paths:
+                            self._purge(staged)
+                    for path, score in survivors:
+                        if target_reached():
+                            self._purge(path)
+                            continue
+                        logger.debug(
+                            "CLIP queued %s (score=%.3f)",
+                            path.name,
+                            score,
+                        )
+                        stage_queue.put(_QueuedCandidate(path=path, score=score))
 
     @staticmethod
-    def _drain_stage_queue(stage_queue: queue.Queue[Path | object]) -> None:
+    def _drain_stage_queue(stage_queue: queue.Queue[_QueuedCandidate | object]) -> None:
         while True:
             try:
                 item = stage_queue.get_nowait()
             except queue.Empty:
                 break
-            if item is not _STAGE_SENTINEL and isinstance(item, Path):
-                SmartRetrievalPipeline._purge(item)
+            if item is not _STAGE_SENTINEL and isinstance(item, _QueuedCandidate):
+                SmartRetrievalPipeline._purge(item.path)
 
     @staticmethod
     def _purge(path: Path) -> None:

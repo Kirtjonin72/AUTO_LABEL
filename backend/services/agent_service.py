@@ -10,15 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from backend.ai.factory import AIEngineFactory
-from backend.ai.segmentation_tasks import preload_segmentation_model
+from backend.ai.registry import is_sam3_model
+from backend.ai.segmentation_tasks import (
+    preload_florence_if_needed,
+    preload_segmentation_model,
+)
 from backend.config import (
-    IMAGENET_HF_PREFETCH,
-    IMAGENET_HF_PREFETCH_MAX,
     MINING_MAX_SEARCH_BATCHES,
     RETRIEVAL_BATCH_MULTIPLIER,
 )
-from backend.mining.downloader import purge_directory
-from backend.mining.imagenet import _prefetch_buffer_for, prefetch_hf_candidates
+from backend.utils.purge import purge_directory
+from backend.retrieval.clip_scorer import ClipScorer
 from backend.retrieval.pipeline import PipelineProgress, SmartRetrievalPipeline
 from backend.retrieval.registry import (
     available_source_names,
@@ -26,7 +28,9 @@ from backend.retrieval.registry import (
     select_sources,
     source_plan_message,
 )
-from backend.retrieval.validator import FlorenceValidator
+from backend.retrieval.validator import ClipValidator
+from backend.services.annotation_service import AnnotationService
+from backend.services.image_paths import purge_mined_images, resolve_images_dir
 from backend.services.pipeline_service import PipelineService
 from backend.services.types import PipelineMode
 from backend.utils.ai_executor import run_in_ai_thread
@@ -34,11 +38,16 @@ from backend.utils.ai_executor import run_in_ai_thread
 logger = logging.getLogger(__name__)
 
 
-def _preload_agent_models(factory: AIEngineFactory, load_sam: bool) -> None:
-    """Load Florence-2 and optionally SAM on the dedicated AI worker thread."""
-    factory.get_florence()
-    if load_sam:
-        preload_segmentation_model(factory)
+def _preload_clip_scorer(clip_scorer: ClipScorer | None) -> None:
+    """Load CLIP for retrieval validation."""
+    if clip_scorer is not None:
+        clip_scorer.ensure_loaded()
+
+
+def _release_clip_scorer(clip_scorer: ClipScorer | None) -> None:
+    """Free GPU memory before loading SAM / Florence for labeling."""
+    if clip_scorer is not None:
+        clip_scorer.unload()
 
 
 @dataclass
@@ -99,10 +108,9 @@ def _resolve_workspace_paths(
         paths = ProjectService().dataset_paths(request.project_id)
         images_dir = paths.images_dir
         if images_dir is None:
-            base = Path(request.output_dir)
-            images_dir = base / "images"
+            images_dir = Path(request.output_dir) / "images"
         else:
-            images_dir = Path(images_dir)
+            images_dir = resolve_images_dir(images_dir)
         images_dir.mkdir(parents=True, exist_ok=True)
         return paths.export_dir, images_dir, request.project_id
 
@@ -112,8 +120,18 @@ def _resolve_workspace_paths(
     return base, images_dir, None
 
 
+def _purge_export_artifacts(export_dir: Path) -> None:
+    for name in ("annotations_rle.json",):
+        artifact = export_dir / name
+        if artifact.is_file():
+            artifact.unlink(missing_ok=True)
+    labels_dir = export_dir / "labels"
+    if labels_dir.is_dir():
+        shutil.rmtree(labels_dir, ignore_errors=True)
+
+
 class GlobalMiningAgent:
-    """Multi-source image retrieval with Florence-2 validation and optional SAM labeling."""
+    """Multi-source image retrieval with CLIP validation and optional SAM labeling."""
 
     def __init__(self, factory: AIEngineFactory, pipeline_service: PipelineService) -> None:
         self._factory = factory
@@ -126,13 +144,12 @@ class GlobalMiningAgent:
             yield {"type": "error", "message": str(exc)}
             return
 
-        if request.engine_config:
-            if request.label_images:
-                self._factory.update_config(request.engine_config)
-            elif request.engine_config.get("detection_model"):
-                self._factory.update_config(
-                    {"detection_model": request.engine_config["detection_model"]}
-                )
+        if request.label_images:
+            engine_payload = {
+                **self._factory.config.to_dict(),
+                **request.engine_config,
+            }
+            self._factory.update_config(engine_payload)
 
         search_backends = request.search_backends or available_source_names()
         if not search_backends:
@@ -143,86 +160,49 @@ class GlobalMiningAgent:
         try:
             planned_sources = select_sources(probe_cache, search_backends)
             search_plan = source_plan_message(planned_sources)
-            uses_imagenet = any(source.name == "imagenet" for source in planned_sources)
         finally:
             shutil.rmtree(probe_cache, ignore_errors=True)
 
         output_dir, images_dir, project_id = _resolve_workspace_paths(request)
-        purge_directory(images_dir)
+        annotation_service = AnnotationService()
+        if project_id:
+            from backend.services.project_service import ProjectService
+
+            project = ProjectService()._read_project(project_id)
+            paths = ProjectService().dataset_paths(project_id)
+            annotation_mode = str(project.get("annotation_mode", "bbox"))
+            if request.label_images and request.pipeline_mode != "detection":
+                annotation_mode = "segmentation"
+            annotation_service.reset_manifest(
+                paths,
+                annotation_mode=annotation_mode,
+                category_name=request.prompt,
+            )
+        else:
+            legacy_ann = output_dir / "annotations.json"
+            if legacy_ann.is_file():
+                legacy_ann.unlink(missing_ok=True)
+
+        purge_mined_images(images_dir)
         images_dir.mkdir(parents=True, exist_ok=True)
+        _purge_export_artifacts(output_dir)
 
         mining_cache = Path(tempfile.mkdtemp(prefix="autolabel_retrieval_"))
         try:
-            load_sam = bool(
-                request.label_images and self._factory.config.segmentation_model
-            )
-            prefetch_dir = mining_cache / "imagenet" / "prefetch"
-            max_prefetch = min(
-                IMAGENET_HF_PREFETCH_MAX or 24,
-                request.total_images * RETRIEVAL_BATCH_MULTIPLIER,
-            )
-            run_prefetch = uses_imagenet and IMAGENET_HF_PREFETCH and max_prefetch > 0
-
-            yield {
-                "type": "agent_progress",
-                "status": "loading_models",
-                "current": 0,
-                "target": request.total_images,
-                "phase": "mining",
-                "detail": (
-                    "Loading Florence-2 into VRAM"
-                    + (f" and {self._factory.config.segmentation_model}" if load_sam else "")
-                    + (" (ImageNet warmup in background)" if run_prefetch else "")
-                    + "..."
-                ),
-            }
-
-            model_task = asyncio.create_task(
-                run_in_ai_thread(_preload_agent_models, self._factory, load_sam)
-            )
-            prefetch_task: asyncio.Task[int] | None = None
-            if run_prefetch:
-                _prefetch_buffer_for(prefetch_dir)
-                prefetch_task = asyncio.create_task(
-                    asyncio.to_thread(
-                        prefetch_hf_candidates,
-                        request.prompt,
-                        prefetch_dir,
-                        max_prefetch,
-                    )
-                )
-
-            warmup_seconds = 0
-            try:
-                while not model_task.done():
-                    await asyncio.sleep(2)
-                    warmup_seconds += 2
-                    yield {
-                        "type": "agent_progress",
-                        "status": "loading_models",
-                        "current": 0,
-                        "target": request.total_images,
-                        "phase": "mining",
-                        "detail": (
-                            (
-                                "Loading Florence-2 + SAM (GPU)"
-                                if load_sam
-                                else "Loading Florence-2 (GPU)"
-                            )
-                            + f" ({warmup_seconds}s elapsed)..."
-                        ),
-                    }
-
-                await model_task
-            except Exception as exc:
-                if prefetch_task is not None and not prefetch_task.done():
-                    prefetch_task.cancel()
-                logger.exception("Model warmup failed")
+            clip_scorer = ClipScorer.create_if_enabled()
+            if clip_scorer is None:
                 yield {
                     "type": "error",
-                    "message": f"Failed to load AI models: {exc}",
+                    "message": (
+                        "CLIP retrieval is disabled. Set RETRIEVAL_CLIP_ENABLE=true in .env"
+                    ),
                 }
                 return
+
+            clip_label = f"CLIP ({clip_scorer.device.upper()})"
+            model_task = asyncio.create_task(
+                run_in_ai_thread(_preload_clip_scorer, clip_scorer)
+            )
 
             yield {
                 "type": "agent_progress",
@@ -230,7 +210,7 @@ class GlobalMiningAgent:
                 "current": 0,
                 "target": request.total_images,
                 "phase": "mining",
-                "detail": search_plan,
+                "detail": f"{search_plan} · {clip_label} loading in background",
             }
 
             progress_events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -241,16 +221,46 @@ class GlobalMiningAgent:
                     search_backends,
                     progress_events,
                     mining_cache,
+                    clip_scorer,
                 )
             )
 
+            clip_wait_seconds = 0
             while True:
                 if mining_task.done() and progress_events.empty():
                     break
+
+                if model_task.done():
+                    try:
+                        await model_task
+                    except Exception as exc:
+                        mining_task.cancel()
+                        logger.exception("Model warmup failed")
+                        yield {
+                            "type": "error",
+                            "message": f"Failed to load AI models: {exc}",
+                        }
+                        return
+
                 try:
                     event = progress_events.get_nowait()
                 except asyncio.QueueEmpty:
-                    await asyncio.sleep(0.05)
+                    if not model_task.done():
+                        await asyncio.sleep(2)
+                        clip_wait_seconds += 2
+                        yield {
+                            "type": "agent_progress",
+                            "status": "mining",
+                            "current": 0,
+                            "target": request.total_images,
+                            "phase": "mining",
+                            "detail": (
+                                f"{search_plan} · loading CLIP in background "
+                                f"({clip_wait_seconds}s)..."
+                            ),
+                        }
+                    else:
+                        await asyncio.sleep(0.05)
                     continue
                 if event is None:
                     break
@@ -299,6 +309,14 @@ class GlobalMiningAgent:
                 partial_warning = None
 
             if not request.label_images:
+                if project_id:
+                    from backend.services.project_service import ProjectService
+
+                    paths = ProjectService().dataset_paths(project_id)
+                    await asyncio.to_thread(
+                        annotation_service.sync_manifest_from_disk,
+                        paths,
+                    )
                 result: dict[str, Any] = {
                     "type": "agent_result",
                     "status": "completed",
@@ -312,12 +330,120 @@ class GlobalMiningAgent:
                 yield result
                 return
 
+            verified_count = len(verified_paths)
+            yield {
+                "type": "agent_progress",
+                "status": "loading_models",
+                "current": 0,
+                "target": verified_count,
+                "phase": "labeling",
+                "detail": (
+                    f"Download complete ({verified_count} images). "
+                    "Preparing labeling models..."
+                ),
+            }
+
+            if clip_scorer is not None:
+                release_task = asyncio.create_task(
+                    run_in_ai_thread(_release_clip_scorer, clip_scorer)
+                )
+                release_seconds = 0
+                while not release_task.done():
+                    await asyncio.sleep(2)
+                    release_seconds += 2
+                    yield {
+                        "type": "agent_progress",
+                        "status": "loading_models",
+                        "current": 0,
+                        "target": verified_count,
+                        "phase": "labeling",
+                        "detail": f"Releasing CLIP from GPU ({release_seconds}s)...",
+                    }
+                await release_task
+                clip_scorer = None
+
+            if not self._factory.config.segmentation_model:
+                yield {
+                    "type": "error",
+                    "message": (
+                        "Label images is enabled but no segmentation model is configured. "
+                        "Select SAM 2.1 or SAM 3.1 in the pipeline settings."
+                    ),
+                }
+                return
+
+            sam_model = self._factory.config.segmentation_model
+            sam_task = asyncio.create_task(
+                run_in_ai_thread(preload_segmentation_model, self._factory)
+            )
+            load_seconds = 0
+            while not sam_task.done():
+                await asyncio.sleep(2)
+                load_seconds += 2
+                yield {
+                    "type": "agent_progress",
+                    "status": "loading_models",
+                    "current": 0,
+                    "target": verified_count,
+                    "phase": "labeling",
+                    "detail": f"Loading {sam_model} ({load_seconds}s)...",
+                }
+            try:
+                await sam_task
+            except Exception as exc:
+                logger.exception("Segmentation model warmup failed")
+                yield {
+                    "type": "error",
+                    "message": f"Failed to load segmentation model: {exc}",
+                }
+                return
+
+            needs_florence = request.pipeline_mode in {
+                "instance",
+                "detection",
+                "semantic",
+                "panoptic",
+            } and not is_sam3_model(sam_model)
+            if needs_florence:
+                florence_task = asyncio.create_task(
+                    run_in_ai_thread(
+                        preload_florence_if_needed,
+                        self._factory,
+                        request.pipeline_mode,
+                    )
+                )
+                florence_seconds = 0
+                while not florence_task.done():
+                    await asyncio.sleep(2)
+                    florence_seconds += 2
+                    yield {
+                        "type": "agent_progress",
+                        "status": "loading_models",
+                        "current": 0,
+                        "target": verified_count,
+                        "phase": "labeling",
+                        "detail": (
+                            f"Loading Florence-2 for detection "
+                            f"({florence_seconds}s)..."
+                        ),
+                    }
+                try:
+                    await florence_task
+                except Exception as exc:
+                    logger.exception("Florence warmup failed")
+                    yield {
+                        "type": "error",
+                        "message": f"Failed to load Florence-2: {exc}",
+                    }
+                    return
+
             yield {
                 "type": "agent_progress",
                 "status": "labeling",
                 "current": 0,
-                "target": len(verified_paths),
+                "target": verified_count,
                 "phase": "labeling",
+                "detail": f"Labeling 0/{verified_count}...",
             }
 
             pipeline_payload = {
@@ -353,16 +479,37 @@ class GlobalMiningAgent:
                         ),
                     }
                 elif event.get("type") == "pipeline_result":
+                    annotation_count = 0
+                    export = event.get("export") or {}
+                    coco_master = export.get("coco_master")
+                    if coco_master:
+                        try:
+                            import json
+
+                            payload = json.loads(Path(coco_master).read_text(encoding="utf-8"))
+                            annotation_count = len(payload.get("annotations") or [])
+                        except Exception:
+                            annotation_count = 0
                     result = {
                         "type": "agent_result",
                         "status": "completed",
                         "verified_images": len(verified_paths),
-                        "export": event.get("export"),
+                        "labeled": True,
+                        "annotation_count": annotation_count,
+                        "export": export,
                     }
+                    warning_parts: list[str] = []
+                    if annotation_count == 0:
+                        warning_parts.append(
+                            "Images were downloaded but no masks were produced. "
+                            "Try a simpler prompt (e.g. sports car) or SAM 3.1 if available."
+                        )
+                    if partial_warning:
+                        warning_parts.append(partial_warning)
+                    if warning_parts:
+                        result["warning"] = " ".join(warning_parts)
                     if project_id:
                         result["project_id"] = project_id
-                    if partial_warning:
-                        result["warning"] = partial_warning
                     yield result
                 elif event.get("type") == "error":
                     yield event
@@ -376,10 +523,14 @@ class GlobalMiningAgent:
         search_backends: list[str],
         progress_events: asyncio.Queue[dict[str, Any] | None],
         cache_dir: Path,
+        clip_scorer: ClipScorer | None,
     ) -> tuple[list[Path], int]:
         try:
             sources = select_sources(cache_dir, search_backends)
             if not sources:
+                return [], 0
+
+            if clip_scorer is None:
                 return [], 0
 
             loop = asyncio.get_running_loop()
@@ -400,11 +551,12 @@ class GlobalMiningAgent:
 
             pipeline = SmartRetrievalPipeline(
                 sources=sources,
-                validator=FlorenceValidator(self._factory),
+                validator=ClipValidator(clip_scorer),
                 cache_dir=cache_dir,
                 images_dir=images_dir,
                 batch_multiplier=RETRIEVAL_BATCH_MULTIPLIER,
                 max_batches_per_source=MINING_MAX_SEARCH_BATCHES,
+                clip_scorer=clip_scorer,
             )
 
             verified_paths, scanned_count = await run_in_ai_thread(

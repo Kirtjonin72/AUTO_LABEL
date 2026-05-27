@@ -106,14 +106,28 @@ class CocoBuilder:
 
     def merge(self, other: "CocoBuilder") -> None:
         image_id_map: dict[int, int] = {}
+        replaced_image_ids: set[int] = set()
         for image in other.data["images"]:
             old_id = int(image["id"])
-            new_id = self.add_image(
-                str(image["file_name"]),
-                int(image["width"]),
-                int(image["height"]),
-            )
+            file_name = str(image["file_name"])
+            width = int(image["width"])
+            height = int(image["height"])
+            try:
+                existing = self.find_image_by_name(file_name)
+                new_id = int(existing["id"])
+                existing["width"] = width
+                existing["height"] = height
+            except KeyError:
+                new_id = self.add_image(file_name, width, height)
             image_id_map[old_id] = new_id
+            replaced_image_ids.add(new_id)
+
+        if replaced_image_ids:
+            self.data["annotations"] = [
+                ann
+                for ann in self.data.get("annotations") or []
+                if int(ann["image_id"]) not in replaced_image_ids
+            ]
 
         for ann in other.data["annotations"]:
             old_image_id = int(ann["image_id"])

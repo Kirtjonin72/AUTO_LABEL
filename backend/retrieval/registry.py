@@ -11,13 +11,10 @@ from backend.config import (
     MINING_LOCAL_DIRS,
 )
 from backend.retrieval.base import BaseImageDataset
-from backend.retrieval.sources.duckduckgo import DuckDuckGoImageDataset
 from backend.retrieval.sources.fiftyone_source import FiftyOneDataset
-from backend.retrieval.sources.huggingface import (
-    HuggingFaceDataset,
-    ImageNetDataset,
-)
+from backend.retrieval.sources.huggingface import HuggingFaceDataset
 from backend.retrieval.sources.local_directory import LocalDirectoryDataset
+from backend.retrieval.sources.wikimedia import WikimediaCommonsDataset
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +23,9 @@ def build_default_sources(cache_dir: Path) -> list[BaseImageDataset]:
     """Build retrieval sources ordered from cheapest/most precise to broadest."""
     sources: list[BaseImageDataset] = []
 
-    imagenet = ImageNetDataset(cache_dir / "imagenet")
-    if imagenet.is_available():
-        sources.append(imagenet)
+    wikimedia = WikimediaCommonsDataset()
+    if wikimedia.is_available():
+        sources.append(wikimedia)
 
     for dataset_id in _configured_hf_datasets():
         hf_source = HuggingFaceDataset(dataset_id, cache_dir / "hf" / dataset_id)
@@ -45,10 +42,6 @@ def build_default_sources(cache_dir: Path) -> list[BaseImageDataset]:
         if fiftyone_source.is_available():
             sources.append(fiftyone_source)
 
-    duckduckgo = DuckDuckGoImageDataset()
-    if duckduckgo.is_available():
-        sources.append(duckduckgo)
-
     logger.info(
         "Retrieval registry enabled sources: %s",
         [source.name for source in sources] or "(none)",
@@ -62,9 +55,8 @@ def available_source_names() -> list[str]:
 
 def missing_sources_message() -> str:
     return (
-        "No image sources available. Install ddgs (pip install ddgs) for DuckDuckGo, "
-        "or set HF_TOKEN / IMAGENET_ROOT for ImageNet, MINING_LOCAL_DIRS, "
-        "or MINING_ENABLE_FIFTYONE=true in .env."
+        "No image sources available. Wikimedia Commons should be enabled by default; "
+        "configure MINING_LOCAL_DIRS or MINING_ENABLE_FIFTYONE for additional sources."
     )
 
 
@@ -89,11 +81,7 @@ def select_sources(
 def _configured_hf_datasets() -> list[str]:
     if not HF_MINING_DATASETS:
         return []
-    return [
-        item.strip()
-        for item in HF_MINING_DATASETS.split(",")
-        if item.strip() and item.strip() not in {"imagenet-1k", "ILSVRC/imagenet-1k"}
-    ]
+    return [item.strip() for item in HF_MINING_DATASETS.split(",") if item.strip()]
 
 
 def source_plan_message(sources: list[BaseImageDataset]) -> str:
@@ -113,8 +101,7 @@ def source_display_label(source: BaseImageDataset) -> str:
     """Human-readable label for UI and logs."""
     name = source.name
     static_labels = {
-        "imagenet": "ImageNet-1k (local or Hugging Face)",
-        "duckduckgo": "DuckDuckGo Images",
+        "wikimedia": "Wikimedia Commons",
     }
     if name in static_labels:
         return static_labels[name]

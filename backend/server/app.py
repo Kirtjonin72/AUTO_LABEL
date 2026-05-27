@@ -11,6 +11,7 @@ from backend.config import HOST, PORT
 from backend.server.ws_handlers import (
     handle_annotation_command,
     handle_engine_command,
+    handle_preload_sam,
     handle_project_command,
     handle_sam_point_mask,
     handle_streaming_command,
@@ -67,8 +68,6 @@ def create_app() -> FastAPI:
                     await websocket.send_text(json.dumps(response))
         except WebSocketDisconnect:
             logger.info("WebSocket client disconnected")
-        finally:
-            factory.offload_all()
 
     return app
 
@@ -110,5 +109,8 @@ async def _dispatch(
 
     if command == "sam_point_mask":
         return await handle_sam_point_mask(payload, annotations, factory)
+
+    if command == "preload_sam":
+        return await handle_preload_sam(payload, factory)
 
     return {"type": "error", "message": f"Unknown command: {command}"}

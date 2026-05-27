@@ -85,6 +85,28 @@ def collect_image_paths(
     return out
 
 
+def read_image_size(path: Path) -> tuple[int, int] | None:
+    """Read display-oriented width/height (EXIF orientation applied when possible)."""
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as image:
+            image = ImageOps.exif_transpose(image)
+            width, height = image.size
+        if width > 0 and height > 0:
+            return int(width), int(height)
+    except Exception:
+        pass
+
+    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if bgr is None:
+        return None
+    height, width = bgr.shape[:2]
+    if width <= 0 or height <= 0:
+        return None
+    return int(width), int(height)
+
+
 def load_bgr_image(path: Path) -> np.ndarray:
     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if image is None:

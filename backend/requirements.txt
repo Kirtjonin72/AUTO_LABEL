@@ -19,5 +19,4 @@ huggingface_hub>=0.26.0
 datasets>=3.0.0
 pycocotools>=2.0.11
 psutil>=5.9.0
-ddgs>=9.0.0
 # Windows only (SAM 3 import): pip install triton-windows

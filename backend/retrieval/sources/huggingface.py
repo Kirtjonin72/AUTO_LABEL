@@ -5,67 +5,9 @@ import logging
 from pathlib import Path
 
 from backend.config import HF_TOKEN
-from backend.mining import imagenet as imagenet_module
-from backend.mining.types import ImageCandidate
 from backend.retrieval.base import BaseImageDataset
 
 logger = logging.getLogger(__name__)
-
-
-class ImageNetDataset(BaseImageDataset):
-    """ImageNet-1k via local ILSVRC folders and/or Hugging Face streaming."""
-
-    name = "imagenet"
-
-    def __init__(self, cache_dir: Path) -> None:
-        self._cache_dir = cache_dir
-        self._stream: imagenet_module.ImageNetCandidateStream | None = None
-        self._seen: set[str] = set()
-
-    def is_available(self) -> bool:
-        return imagenet_module.is_available()
-
-    def reset(self) -> None:
-        self._stream = None
-        self._seen.clear()
-
-    def search_candidates(self, query: str, top_k: int) -> list[str]:
-        if top_k <= 0:
-            return []
-
-        if self._stream is None:
-            prefetch_key = str(self._cache_dir / "prefetch")
-            self._stream = imagenet_module.ImageNetCandidateStream(
-                query,
-                self._seen,
-                prefetch_key=prefetch_key,
-            )
-
-        batch = self._stream.fetch_batch(top_k)
-        references: list[str] = []
-        for candidate in batch:
-            reference = self._materialize(candidate)
-            if reference is not None:
-                references.append(reference)
-        return references
-
-    def _materialize(self, candidate: ImageCandidate) -> str | None:
-        if candidate.local_path is not None:
-            return str(candidate.local_path)
-
-        if candidate.image_bytes is None:
-            return None
-
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
-        dest = self._cache_dir / f"imagenet_{candidate.photo_id}.jpg"
-        try:
-            if len(candidate.image_bytes) < 1024:
-                return None
-            dest.write_bytes(candidate.image_bytes)
-            return str(dest)
-        except OSError as exc:
-            logger.debug("Could not stage ImageNet candidate %s: %s", candidate.photo_id, exc)
-            return None
 
 
 class HuggingFaceDataset(BaseImageDataset):

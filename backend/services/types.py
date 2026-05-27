@@ -55,7 +55,7 @@ class PipelineRequest:
         )
 
         return cls(
-            pipeline_mode=payload.get("pipeline_mode", "detection"),
+            pipeline_mode=payload.get("pipeline_mode", "instance"),
             output_dir=output_dir,
             prompt=str(payload.get("prompt", "")),
             things_prompt=str(payload.get("things_prompt", "")),

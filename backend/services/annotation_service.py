@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,8 @@ from backend.export.registry import (
     has_existing_exports,
     list_existing_export_formats,
     normalize_export_formats,
+    allowed_formats,
+    remove_export_format_files,
 )
 from backend.export.yolo_import import _read_class_names, import_yolo_label_file
 from backend.utils.coords import (
@@ -24,10 +27,142 @@ from backend.utils.coords import (
 from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
 from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
-from backend.utils.image_io import list_sorted_images
+from backend.services.dataset_index import DatasetIndex, index_db_path
+from backend.services.annotation_store import AnnotationStore
+from backend.services.image_paths import resolve_images_dir
+from backend.utils.image_io import list_sorted_images, read_image_size
+
+
+@dataclass
+class _DatasetSession:
+    builder: CocoBuilder
+    images_dir: Path
+    coco_mtime_ns: int
+    image_count: int
+    images_max_mtime_ns: int
+    raw_by_image_id: dict[int, list[dict[str, Any]]] | None = None
+    image_by_name: dict[str, dict[str, Any]] | None = None
+    categories_by_id: dict[int, str] | None = None
+    dataset_index: DatasetIndex | None = None
 
 
 class AnnotationService:
+    _MAX_SAM_SIDE = 1536
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, _DatasetSession] = {}
+        self._annotation_store = AnnotationStore()
+
+    @staticmethod
+    def _session_key(paths: DatasetPaths) -> str:
+        return str(paths.annotations_path.resolve())
+
+    @staticmethod
+    def _images_dir_fingerprint(images_dir: Path) -> tuple[int, int]:
+        files = list_sorted_images(images_dir)
+        if not files:
+            return 0, 0
+        return len(files), max(int(path.stat().st_mtime_ns) for path in files)
+
+    def _touch_session(self, paths: DatasetPaths, builder: CocoBuilder, images_dir: Path) -> None:
+        coco_path = paths.annotations_path
+        count, max_mtime = self._images_dir_fingerprint(images_dir)
+        coco_mtime = int(coco_path.stat().st_mtime_ns) if coco_path.is_file() else 0
+        key = self._session_key(paths)
+        existing = self._sessions.get(key)
+        self._sessions[key] = _DatasetSession(
+            builder=builder,
+            images_dir=images_dir,
+            coco_mtime_ns=coco_mtime,
+            image_count=count,
+            images_max_mtime_ns=max_mtime,
+            dataset_index=existing.dataset_index if existing else None,
+        )
+
+    def _open_index(self, paths: DatasetPaths) -> DatasetIndex:
+        return DatasetIndex(index_db_path(paths.annotations_path.parent))
+
+    def _rebuild_dataset_index(
+        self,
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+        images_dir: Path,
+        session: _DatasetSession,
+    ) -> DatasetIndex:
+        index = self._open_index(paths)
+        self._ensure_session_indexes(session, builder)
+        labeled_ids = {
+            int(ann["image_id"])
+            for ann in builder.data.get("annotations") or []
+        }
+        entries: list[dict[str, Any]] = []
+        for image in builder.data.get("images") or []:
+            file_name = str(image.get("file_name") or "")
+            if not file_name:
+                continue
+            image_path = images_dir / file_name
+            if not image_path.is_file() and paths.images_dir is not None:
+                alt = paths.images_dir / file_name
+                if alt.is_file():
+                    image_path = alt
+            if not image_path.is_file():
+                continue
+            image_id = int(image["id"])
+            entries.append(
+                {
+                    "image_id": image_id,
+                    "file_name": file_name,
+                    "width": int(image["width"]),
+                    "height": int(image["height"]),
+                    "image_path": str(image_path),
+                    "labeled": image_id in labeled_ids,
+                }
+            )
+        count, max_mtime = self._images_dir_fingerprint(images_dir)
+        coco_mtime = (
+            int(paths.annotations_path.stat().st_mtime_ns)
+            if paths.annotations_path.is_file()
+            else 0
+        )
+        index.rebuild(
+            entries,
+            image_count=count,
+            images_max_mtime_ns=max_mtime,
+            coco_mtime_ns=coco_mtime,
+        )
+        session.dataset_index = index
+        return index
+
+    def _dataset_index_for_session(
+        self,
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+        images_dir: Path,
+        session: _DatasetSession,
+        *,
+        rebuild: bool = False,
+    ) -> DatasetIndex:
+        count, max_mtime = self._images_dir_fingerprint(images_dir)
+        coco_mtime = (
+            int(paths.annotations_path.stat().st_mtime_ns)
+            if paths.annotations_path.is_file()
+            else 0
+        )
+        index = session.dataset_index or self._open_index(paths)
+        session.dataset_index = index
+        if rebuild or not index.is_fresh(
+            image_count=count,
+            images_max_mtime_ns=max_mtime,
+            coco_mtime_ns=coco_mtime,
+        ):
+            index = self._rebuild_dataset_index(paths, builder, images_dir, session)
+        return index
+
+    def _invalidate_session(self, paths: DatasetPaths) -> None:
+        session = self._sessions.pop(self._session_key(paths), None)
+        if session is not None and session.dataset_index is not None:
+            session.dataset_index.close()
+
     def load_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         paths.export_dir.mkdir(parents=True, exist_ok=True)
@@ -54,6 +189,9 @@ class AnnotationService:
                 "annotations_dir": str(paths.annotations_path.parent),
                 "export_dir": str(paths.export_dir),
                 "images": [],
+                "total_images": 0,
+                "offset": 0,
+                "limit": 0,
                 "categories": builder.data.get("categories") or [],
                 "has_labels": annotation_count > 0,
                 "annotation_count": annotation_count,
@@ -73,8 +211,28 @@ class AnnotationService:
                 response["migrated_annotations"] = True
             return response
 
-        builder, images_dir, imported_yolo = self._ensure_dataset(paths)
-        images = self._list_images(paths, images_dir, builder)
+        offset = max(0, int(payload.get("offset") or 0))
+        builder, images_dir, imported_yolo = self._ensure_dataset(
+            paths,
+            sync=offset == 0,
+        )
+        session = self._sessions[self._session_key(paths)]
+        index = self._dataset_index_for_session(
+            paths,
+            builder,
+            images_dir,
+            session,
+            rebuild=offset == 0,
+        )
+        limit_raw = payload.get("limit")
+        if limit_raw is None:
+            limit = index.total_count()
+            offset = 0
+        else:
+            limit = max(1, int(limit_raw))
+        page_images = index.fetch_page(offset, limit)
+        total_images = index.total_count()
+        labeled_count = index.labeled_count()
         mode = infer_annotation_mode(builder.data)
         annotation_count = len(builder.data.get("annotations") or [])
         stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
@@ -87,7 +245,11 @@ class AnnotationService:
             "images_dir": str(paths.images_dir),
             "annotations_dir": str(paths.annotations_path.parent),
             "export_dir": str(paths.export_dir),
-            "images": images,
+            "images": page_images,
+            "total_images": total_images,
+            "labeled_count": labeled_count,
+            "offset": offset,
+            "limit": limit,
             "categories": builder.data.get("categories") or [],
             "has_labels": annotation_count > 0,
             "annotation_count": annotation_count,
@@ -110,22 +272,28 @@ class AnnotationService:
     def get_image_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         file_name = str(payload["file_name"])
-        builder, images_dir, _ = self._ensure_dataset(paths)
-        categories = {
-            int(category["id"]): str(category["name"])
-            for category in builder.data.get("categories") or []
-        }
-        image = builder.find_image_by_name(file_name)
+        builder, images_dir, _ = self._ensure_dataset(
+            paths,
+            file_name=file_name,
+        )
+        session = self._sessions[self._session_key(paths)]
+        self._ensure_session_indexes(session, builder)
+        categories = session.categories_by_id or {}
+        image = (session.image_by_name or {}).get(file_name)
+        if image is None:
+            image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
         image_id = int(image["id"])
 
+        raw_list = (session.raw_by_image_id or {}).get(image_id, [])
         annotations = self._annotations_for_image(
             builder,
             image_id=image_id,
             width=width,
             height=height,
             categories=categories,
+            raw_annotations=raw_list,
         )
 
         image_path = images_dir / file_name
@@ -139,38 +307,6 @@ class AnnotationService:
             "height": height,
             "image_path": str(image_path),
             "annotations": annotations,
-        }
-
-    def load_all_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
-        paths = resolve_dataset_paths(payload)
-        builder, _, _ = self._ensure_dataset(paths)
-        categories = {
-            int(category["id"]): str(category["name"])
-            for category in builder.data.get("categories") or []
-        }
-        annotations_by_file: dict[str, list[dict[str, Any]]] = {}
-        total = 0
-        for image in builder.data.get("images") or []:
-            file_name = str(image.get("file_name") or "")
-            if not file_name:
-                continue
-            width = int(image["width"])
-            height = int(image["height"])
-            image_id = int(image["id"])
-            items = self._annotations_for_image(
-                builder,
-                image_id=image_id,
-                width=width,
-                height=height,
-                categories=categories,
-            )
-            annotations_by_file[file_name] = items
-            total += len(items)
-
-        return {
-            "type": "all_annotations_loaded",
-            "annotations_by_file": annotations_by_file,
-            "annotation_count": total,
         }
 
     def create_annotation(
@@ -231,8 +367,7 @@ class AnnotationService:
             segmentation=segmentation,
             area=area,
         )
-        self._save_edits(paths, builder)
-
+        self._save_edits(paths, builder, file_name=str(payload["file_name"]))
         return {
             "type": "annotation_created",
             "annotation": {
@@ -274,7 +409,7 @@ class AnnotationService:
             width=width,
             height=height,
         )
-        self._save_edits(paths, builder)
+        self._save_edits(paths, builder, file_name=file_name)
         return {"type": "brush_masks_created", "annotations": [merged]}
 
     def erase_brush_mask(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -341,8 +476,7 @@ class AnnotationService:
 
         if changed:
             set_annotation_mode(builder.data, "segmentation")
-            self._save_edits(paths, builder)
-
+            self._save_edits(paths, builder, file_name=file_name)
         return {
             "type": "eraser_masks_updated",
             "applied": changed,
@@ -362,7 +496,7 @@ class AnnotationService:
         x = float(payload["x"])
         y = float(payload["y"])
         category_id = int(payload["category_id"]) if payload.get("category_id") is not None else None
-        builder, images_dir, _ = self._ensure_dataset(paths)
+        builder, images_dir, _ = self._ensure_dataset(paths, file_name=file_name)
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
@@ -376,15 +510,38 @@ class AnnotationService:
             raise FileNotFoundError(f"Could not read image: {image_path}")
 
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        actual_h, actual_w = rgb.shape[:2]
+        if actual_w != width or actual_h != height:
+            image["width"] = actual_w
+            image["height"] = actual_h
+            width, height = actual_w, actual_h
+
         px = float(x)
         py = float(y)
         if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0:
             px *= width
             py *= height
 
+        sam_rgb = rgb
+        sam_px, sam_py = px, py
+        max_side = max(width, height)
+        if max_side > self._MAX_SAM_SIDE:
+            scale = self._MAX_SAM_SIDE / max_side
+            sam_w = max(1, int(round(width * scale)))
+            sam_h = max(1, int(round(height * scale)))
+            sam_rgb = cv2.resize(rgb, (sam_w, sam_h), interpolation=cv2.INTER_AREA)
+            sam_px = px * scale
+            sam_py = py * scale
+
         from backend.ai.segmentation_tasks import segment_points
 
-        mask, warning = segment_points(factory, rgb, [(px, py)], [1])
+        mask, warning = segment_points(factory, sam_rgb, [(sam_px, sam_py)], [1])
+        if mask.shape[0] != height or mask.shape[1] != width:
+            mask = cv2.resize(
+                mask,
+                (width, height),
+                interpolation=cv2.INTER_NEAREST,
+            )
 
         set_annotation_mode(builder.data, "segmentation")
         merged = self._upsert_category_mask(
@@ -396,7 +553,7 @@ class AnnotationService:
             width=width,
             height=height,
         )
-        self._save_edits(paths, builder)
+        self._save_edits(paths, builder, file_name=file_name)
         response: dict[str, Any] = {"type": "sam_masks_created", "annotations": [merged]}
         if warning:
             response["warning"] = warning
@@ -453,7 +610,11 @@ class AnnotationService:
             bbox=bbox,
             area=area,
         )
-        self._save_edits(paths, builder)
+        self._save_edits(
+            paths,
+            builder,
+            file_name=str(image["file_name"]),
+        )
 
         return {
             "type": "annotation_updated",
@@ -469,31 +630,92 @@ class AnnotationService:
         paths = resolve_dataset_paths(payload)
         annotation_id = int(payload["annotation_id"])
         builder, _, _ = self._ensure_dataset(paths)
+        file_name: str | None = None
+        try:
+            ann = builder.find_annotation(annotation_id)
+            image = builder.find_image(int(ann["image_id"]))
+            file_name = str(image["file_name"])
+        except KeyError:
+            pass
         builder.data["annotations"] = [
             ann for ann in builder.data.get("annotations") or []
             if int(ann["id"]) != annotation_id
         ]
-        self._save_edits(paths, builder)
+        self._save_edits(paths, builder, file_name=file_name)
         return {
             "type": "annotation_deleted",
             "annotation_id": annotation_id,
             "annotation_count": len(builder.data.get("annotations") or []),
         }
 
-    def _ensure_dataset(self, paths: DatasetPaths) -> tuple[CocoBuilder, Path, bool]:
+    def clear_image_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        builder, _, _ = self._ensure_dataset(paths)
+        image = builder.find_image_by_name(file_name)
+        image_id = int(image["id"])
+        before = len(builder.data.get("annotations") or [])
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) != image_id
+        ]
+        removed = before - len(builder.data.get("annotations") or [])
+        self._save_edits(paths, builder, file_name=file_name)
+        return {
+            "type": "image_annotations_cleared",
+            "file_name": file_name,
+            "removed_count": removed,
+            "annotation_count": len(builder.data.get("annotations") or []),
+            "annotations": [],
+        }
+
+    def _ensure_dataset(
+        self,
+        paths: DatasetPaths,
+        *,
+        sync: bool = False,
+        file_name: str | None = None,
+    ) -> tuple[CocoBuilder, Path, bool]:
         if paths.images_dir is None or not paths.images_dir.is_dir():
             raise FileNotFoundError("Images folder is not configured for this project")
 
-        images_dir = self._resolve_images_dir(paths.images_dir)
+        images_dir = resolve_images_dir(paths.images_dir)
         coco_path = paths.annotations_path
         coco_path.parent.mkdir(parents=True, exist_ok=True)
         paths.export_dir.mkdir(parents=True, exist_ok=True)
         imported_yolo = False
 
+        key = self._session_key(paths)
+        image_count, images_max_mtime = self._images_dir_fingerprint(images_dir)
+        coco_mtime = int(coco_path.stat().st_mtime_ns) if coco_path.is_file() else 0
+        session = self._sessions.get(key)
+        needs_sync = sync or session is None
+        if session is not None and not needs_sync:
+            if session.coco_mtime_ns != coco_mtime:
+                needs_sync = True
+            elif (
+                session.image_count != image_count
+                or session.images_max_mtime_ns != images_max_mtime
+            ):
+                needs_sync = True
+
+        if session is not None and not needs_sync:
+            if file_name:
+                self._reconcile_single_image(session.builder, images_dir, file_name)
+            return session.builder, session.images_dir, False
+
         if coco_path.is_file():
             builder = CocoBuilder.from_file(coco_path)
-            self._sync_images(builder, images_dir)
-            builder.save(coco_path)
+            if needs_sync:
+                self._sync_images(builder, images_dir)
+                if self._reconcile_image_dimensions(builder, images_dir):
+                    builder.data.setdefault("info", {})["dimensions_reconciled"] = True
+                    builder.save(coco_path)
+                    coco_mtime = int(coco_path.stat().st_mtime_ns)
+            self._touch_session(paths, builder, images_dir)
+            if file_name:
+                self._reconcile_single_image(builder, images_dir, file_name)
             return builder, images_dir, imported_yolo
 
         class_names = _read_class_names(paths.export_dir / "labels")
@@ -505,10 +727,10 @@ class AnnotationService:
         labels_dir = paths.export_dir / "labels"
 
         for path in list_sorted_images(images_dir):
-            bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            if bgr is None:
+            size = read_image_size(path)
+            if size is None:
                 continue
-            height, width = bgr.shape[:2]
+            width, height = size
             file_name = path.name
             image_id = builder.add_image(file_name, width, height)
 
@@ -526,40 +748,177 @@ class AnnotationService:
                 )
 
         builder.save(coco_path)
+        self._touch_session(paths, builder, images_dir)
         return builder, images_dir, imported_yolo
 
-    def _sync_images(self, builder: CocoBuilder, images_dir: Path) -> None:
-        known = {str(image["file_name"]) for image in builder.data.get("images") or []}
-        for path in list_sorted_images(images_dir):
-            if path.name in known:
-                continue
-            bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
-            if bgr is None:
-                continue
-            height, width = bgr.shape[:2]
-            builder.add_image(path.name, width, height)
+    def _reconcile_single_image(
+        self,
+        builder: CocoBuilder,
+        images_dir: Path,
+        file_name: str,
+    ) -> None:
+        try:
+            image = builder.find_image_by_name(file_name)
+        except (KeyError, ValueError):
+            return
 
-    def _list_images(
+        path = images_dir / file_name
+        if not path.is_file():
+            return
+
+        size = read_image_size(path)
+        if size is None:
+            return
+
+        actual_w, actual_h = size
+        stored_w = int(image.get("width") or 0)
+        stored_h = int(image.get("height") or 0)
+        if stored_w != actual_w or stored_h != actual_h:
+            image["width"] = actual_w
+            image["height"] = actual_h
+
+    def _ensure_session_indexes(
+        self,
+        session: _DatasetSession,
+        builder: CocoBuilder,
+    ) -> None:
+        if session.raw_by_image_id is not None:
+            return
+        session.categories_by_id = {
+            int(category["id"]): str(category["name"])
+            for category in builder.data.get("categories") or []
+        }
+        session.image_by_name = {
+            str(image["file_name"]): image
+            for image in builder.data.get("images") or []
+            if image.get("file_name")
+        }
+        grouped: dict[int, list[dict[str, Any]]] = {}
+        for ann in builder.data.get("annotations") or []:
+            image_id = int(ann["image_id"])
+            grouped.setdefault(image_id, []).append(ann)
+        session.raw_by_image_id = grouped
+
+    def _invalidate_session_indexes(self, session: _DatasetSession) -> None:
+        session.raw_by_image_id = None
+        session.image_by_name = None
+        session.categories_by_id = None
+
+    def reset_manifest(
         self,
         paths: DatasetPaths,
-        images_dir: Path,
-        builder: CocoBuilder,
-    ) -> list[dict[str, Any]]:
-        images: list[dict[str, Any]] = []
+        *,
+        annotation_mode: str = "bbox",
+        category_name: str | None = None,
+    ) -> None:
+        label = (category_name or "object").strip() or "object"
+        categories = [{"id": 1, "name": label}]
+        builder = CocoBuilder(categories)
+        mode = annotation_mode if annotation_mode in {"bbox", "segmentation"} else "bbox"
+        set_annotation_mode(builder.data, mode)
+        paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
+        builder.save(paths.annotations_path)
+
+    def sync_manifest_from_disk(self, paths: DatasetPaths) -> CocoBuilder:
+        if paths.images_dir is None or not paths.images_dir.is_dir():
+            raise FileNotFoundError("Images folder is not configured for this project")
+
+        images_dir = resolve_images_dir(paths.images_dir)
+        coco_path = paths.annotations_path
+        if coco_path.is_file():
+            builder = CocoBuilder.from_file(coco_path)
+        else:
+            builder = CocoBuilder([{"id": 1, "name": "object"}])
+
+        on_disk_names = {path.name for path in list_sorted_images(images_dir)}
+        seen_names: set[str] = set()
+        kept_images: list[dict[str, Any]] = []
+        kept_ids: set[int] = set()
         for image in builder.data.get("images") or []:
             file_name = str(image["file_name"])
-            image_path = images_dir / file_name
-            if not image_path.is_file() and paths.images_dir is not None:
-                image_path = paths.images_dir / file_name
-            images.append(
-                {
-                    "file_name": file_name,
-                    "width": int(image["width"]),
-                    "height": int(image["height"]),
-                    "image_path": str(image_path),
-                }
-            )
-        return images
+            if file_name not in on_disk_names or file_name in seen_names:
+                continue
+            seen_names.add(file_name)
+            kept_images.append(image)
+            kept_ids.add(int(image["id"]))
+        builder.data["images"] = kept_images
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) in kept_ids
+        ]
+
+        for path in list_sorted_images(images_dir):
+            if path.name in seen_names:
+                continue
+            size = read_image_size(path)
+            if size is None:
+                continue
+            width, height = size
+            builder.add_image(path.name, width, height)
+
+        builder.save(coco_path)
+        return builder
+
+    def _sync_images(self, builder: CocoBuilder, images_dir: Path) -> None:
+        on_disk_names = {path.name for path in list_sorted_images(images_dir)}
+        seen_names: set[str] = set()
+        kept_images: list[dict[str, Any]] = []
+        kept_ids: set[int] = set()
+        for image in builder.data.get("images") or []:
+            file_name = str(image["file_name"])
+            if file_name not in on_disk_names or file_name in seen_names:
+                continue
+            seen_names.add(file_name)
+            kept_images.append(image)
+            kept_ids.add(int(image["id"]))
+        builder.data["images"] = kept_images
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) in kept_ids
+        ]
+
+        for path in list_sorted_images(images_dir):
+            if path.name in seen_names:
+                continue
+            size = read_image_size(path)
+            if size is None:
+                continue
+            width, height = size
+            builder.add_image(path.name, width, height)
+
+    def _reconcile_image_dimensions(
+        self,
+        builder: CocoBuilder,
+        images_dir: Path,
+    ) -> bool:
+        info = builder.data.setdefault("info", {})
+        if info.get("dimensions_reconciled"):
+            return False
+
+        changed = False
+        for image in builder.data.get("images") or []:
+            file_name = str(image.get("file_name") or "")
+            if not file_name:
+                continue
+            path = images_dir / file_name
+            if not path.is_file():
+                continue
+            size = read_image_size(path)
+            if size is None:
+                continue
+            actual_w, actual_h = size
+            stored_w = int(image.get("width") or 0)
+            stored_h = int(image.get("height") or 0)
+            if stored_w != actual_w or stored_h != actual_h:
+                image["width"] = actual_w
+                image["height"] = actual_h
+                changed = True
+
+        if changed or builder.data.get("images"):
+            info["dimensions_reconciled"] = True
+        return changed
 
     def _load_or_create_builder(self, paths: DatasetPaths) -> CocoBuilder:
         coco_path = paths.annotations_path
@@ -569,15 +928,6 @@ class AnnotationService:
         builder = CocoBuilder([{"id": 1, "name": "object"}])
         builder.save(coco_path)
         return builder
-
-    def _resolve_images_dir(self, root: Path) -> Path:
-        nested = root / "images"
-        if nested.is_dir() and list_sorted_images(nested):
-            return nested
-        if list_sorted_images(root):
-            return root
-        nested.mkdir(parents=True, exist_ok=True)
-        return nested
 
     def _resolve_category_id(
         self,
@@ -615,7 +965,7 @@ class AnnotationService:
             editor_mode=editor_mode,
         )
         builder.data.setdefault("info", {})["export_formats"] = formats
-        builder.save(paths.annotations_path)
+        self._annotation_store.flush(paths, builder)
         export_summary = export_dataset(
             builder.data,
             paths.export_dir,
@@ -639,16 +989,91 @@ class AnnotationService:
             "removed_stray_annotations": removed,
         }
 
+    def remove_export_format(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        fmt = str(payload.get("format") or "").strip().lower()
+        if not fmt:
+            return {"type": "error", "message": "Export format is required"}
+
+        builder, _, _ = self._ensure_dataset(paths)
+        editor_mode = infer_annotation_mode(builder.data)
+        allowed = normalize_export_formats(
+            list((builder.data.get("info") or {}).get("export_formats") or []),
+            editor_mode=editor_mode,
+        )
+        mode_allowed = allowed_formats(editor_mode=editor_mode)
+        if fmt not in mode_allowed:
+            return {"type": "error", "message": f"Unknown export format: {fmt}"}
+
+        if not remove_export_format_files(paths.export_dir, fmt):
+            return {
+                "type": "error",
+                "message": f"No exported files found for {fmt}",
+            }
+
+        stored = [
+            item
+            for item in list((builder.data.get("info") or {}).get("export_formats") or allowed)
+            if item != fmt
+        ]
+        if stored:
+            builder.data.setdefault("info", {})["export_formats"] = stored
+        elif "export_formats" in (builder.data.get("info") or {}):
+            builder.data.setdefault("info", {})["export_formats"] = []
+        self._annotation_store.schedule_save(paths, builder)
+
+        remaining_allowed = normalize_export_formats(stored or None, editor_mode=editor_mode)
+        existing = list_existing_export_formats(paths.export_dir, remaining_allowed)
+        return {
+            "type": "export_format_removed",
+            "format": fmt,
+            "export_dir": str(paths.export_dir),
+            "export_formats": remaining_allowed,
+            "existing_export_formats": existing,
+            "has_exports": bool(existing),
+        }
+
     def _save_edits(
         self,
         paths: DatasetPaths,
         builder: CocoBuilder,
+        *,
+        file_name: str | None = None,
+        flush: bool = False,
     ) -> None:
-        """Persist interactive edits to annotations.json only (no training export)."""
-        paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
-        builder.save(paths.annotations_path)
+        """Persist edits with debounced full COCO save and index labeled flags."""
+        if file_name:
+            try:
+                image = builder.find_image_by_name(file_name)
+                image_id = int(image["id"])
+                has_labels = any(
+                    int(ann["image_id"]) == image_id
+                    for ann in builder.data.get("annotations") or []
+                )
+                session = self._sessions.get(self._session_key(paths))
+                index = (
+                    session.dataset_index
+                    if session is not None and session.dataset_index is not None
+                    else self._open_index(paths)
+                )
+                if session is not None:
+                    session.dataset_index = index
+                index.set_labeled_for_file_name(file_name, has_labels)
+            except (KeyError, ValueError):
+                pass
+
+        if flush:
+            self._annotation_store.flush(paths, builder)
+        else:
+            self._annotation_store.schedule_save(paths, builder)
+
         if paths.project_id:
             purge_stray_annotations(paths)
+        images_dir = resolve_images_dir(paths.images_dir) if paths.images_dir else None
+        if images_dir is not None:
+            self._touch_session(paths, builder, images_dir)
+            session = self._sessions[self._session_key(paths)]
+            self._invalidate_session_indexes(session)
 
     def add_category(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
@@ -667,7 +1092,7 @@ class AnnotationService:
         ) + 1
         category = {"id": next_id, "name": normalized}
         builder.data.setdefault("categories", []).append(category)
-        self._save_edits(paths, builder)
+        self._save_edits(paths, builder, flush=True)
 
         return {
             "type": "category_added",
@@ -879,11 +1304,16 @@ class AnnotationService:
         width: int,
         height: int,
         categories: dict[int, str],
+        raw_annotations: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
+        if raw_annotations is None:
+            raw_annotations = [
+                ann
+                for ann in builder.data.get("annotations") or []
+                if int(ann["image_id"]) == image_id
+            ]
         annotations: list[dict[str, Any]] = []
-        for ann in builder.data.get("annotations") or []:
-            if int(ann["image_id"]) != image_id:
-                continue
+        for ann in raw_annotations:
             segments = list(ann.get("segmentation") or [])
             polygon_parts: list[list[float]] = []
             for segment in segments:
