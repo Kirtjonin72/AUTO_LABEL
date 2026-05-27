@@ -49,6 +49,7 @@ def handle_project_command(
     command: str,
     payload: dict[str, Any],
     projects: ProjectService,
+    annotations: AnnotationService | None = None,
 ) -> dict[str, Any] | None:
     if command == "list_projects":
         return projects.list_projects()
@@ -81,8 +82,11 @@ def handle_project_command(
 
     if command == "delete_project":
         try:
-            return projects.delete_project(str(payload["project_id"]))
-        except FileNotFoundError as exc:
+            project_id = str(payload["project_id"])
+            if annotations is not None:
+                annotations.release_project(project_id, projects)
+            return projects.delete_project(project_id)
+        except (FileNotFoundError, OSError) as exc:
             return {"type": "error", "message": str(exc)}
 
     return None
@@ -152,6 +156,12 @@ def handle_annotation_command(
 
     if command == "clear_image_annotations":
         return annotations.clear_image_annotations(payload)
+
+    if command == "delete_dataset_image":
+        try:
+            return annotations.delete_dataset_image(payload)
+        except (FileNotFoundError, KeyError, ValueError) as exc:
+            return {"type": "error", "message": str(exc)}
 
     if command == "sync_exports":
         return annotations.sync_exports(payload)

@@ -53,6 +53,7 @@ class SmartRetrievalPipeline:
         batch_multiplier: int = 3,
         max_batches_per_source: int = 20,
         clip_scorer: ClipScorer | None = None,
+        image_index_offset: int = 0,
     ) -> None:
         self._sources = [source for source in sources if source.is_available()]
         self._validator = validator
@@ -61,6 +62,7 @@ class SmartRetrievalPipeline:
         self._images_dir = images_dir
         self._batch_multiplier = max(1, batch_multiplier)
         self._max_batches_per_source = max(1, max_batches_per_source)
+        self._image_index_offset = max(0, image_index_offset)
         self._seen: set[str] = set()
 
     def run(
@@ -124,7 +126,9 @@ class SmartRetrievalPipeline:
                         if state["verified"] >= num_images_needed:
                             self._purge(staged)
                             continue
-                        dest = self._images_dir / numbered_image_name(state["verified"] + 1)
+                        dest = self._images_dir / numbered_image_name(
+                            self._image_index_offset + state["verified"] + 1
+                        )
 
                     try:
                         shutil.move(str(staged), str(dest))

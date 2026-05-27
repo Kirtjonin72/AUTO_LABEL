@@ -94,7 +94,7 @@ async def _dispatch(
     if response is not None:
         return response
 
-    response = handle_project_command(command, payload, projects)
+    response = handle_project_command(command, payload, projects, annotations)
     if response is not None:
         return response
 

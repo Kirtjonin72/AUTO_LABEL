@@ -16,6 +16,7 @@ from backend.export.registry import (
     normalize_export_formats,
     allowed_formats,
     remove_export_format_files,
+    remove_export_artifacts_for_image,
 )
 from backend.export.yolo_import import _read_class_names, import_yolo_label_file
 from backend.utils.coords import (
@@ -30,6 +31,7 @@ from backend.services.project_storage import migrate_stray_annotations, purge_st
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.annotation_store import AnnotationStore
 from backend.services.image_paths import resolve_images_dir
+from backend.services.project_service import ProjectService
 from backend.utils.image_io import list_sorted_images, read_image_size
 
 
@@ -82,6 +84,17 @@ class AnnotationService:
     def _open_index(self, paths: DatasetPaths) -> DatasetIndex:
         return DatasetIndex(index_db_path(paths.annotations_path.parent))
 
+    def release_project(self, project_id: str, project_service: ProjectService) -> None:
+        try:
+            paths = project_service.dataset_paths(project_id)
+        except FileNotFoundError:
+            return
+        key = self._session_key(paths)
+        session = self._sessions.pop(key, None)
+        if session is not None and session.dataset_index is not None:
+            session.dataset_index.close()
+        self._annotation_store.discard(paths)
+
     def _rebuild_dataset_index(
         self,
         paths: DatasetPaths,
@@ -89,7 +102,7 @@ class AnnotationService:
         images_dir: Path,
         session: _DatasetSession,
     ) -> DatasetIndex:
-        index = self._open_index(paths)
+        index = session.dataset_index or self._open_index(paths)
         self._ensure_session_indexes(session, builder)
         labeled_ids = {
             int(ann["image_id"])
@@ -665,6 +678,77 @@ class AnnotationService:
             "annotations": [],
         }
 
+    def delete_dataset_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        builder, images_dir, _ = self._ensure_dataset(paths, file_name=file_name)
+        image = builder.find_image_by_name(file_name)
+        image_id = int(image["id"])
+
+        image_path = images_dir / file_name
+        if not image_path.is_file() and paths.images_dir is not None:
+            alt = paths.images_dir / file_name
+            if alt.is_file():
+                image_path = alt
+
+        removed_annotations = len(
+            [
+                ann
+                for ann in builder.data.get("annotations") or []
+                if int(ann["image_id"]) == image_id
+            ]
+        )
+        was_labeled = removed_annotations > 0
+
+        if image_path.is_file():
+            image_path.unlink()
+
+        builder.data["images"] = [
+            entry
+            for entry in builder.data.get("images") or []
+            if int(entry["id"]) != image_id
+        ]
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) != image_id
+        ]
+
+        remove_export_artifacts_for_image(paths.export_dir, file_name)
+
+        self._annotation_store.flush(paths, builder)
+        if paths.project_id:
+            purge_stray_annotations(paths)
+
+        key = self._session_key(paths)
+        session = self._sessions.get(key)
+        if session is not None:
+            self._touch_session(paths, builder, images_dir)
+            self._rebuild_dataset_index(paths, builder, images_dir, session)
+            self._invalidate_session_indexes(session)
+            total_images = session.dataset_index.total_count() if session.dataset_index else 0
+            labeled_count = session.dataset_index.labeled_count() if session.dataset_index else 0
+        else:
+            total_images = len(list_sorted_images(images_dir))
+            labeled_count = sum(
+                1
+                for entry in builder.data.get("images") or []
+                if any(
+                    int(ann["image_id"]) == int(entry["id"])
+                    for ann in builder.data.get("annotations") or []
+                )
+            )
+
+        return {
+            "type": "dataset_image_deleted",
+            "file_name": file_name,
+            "removed_annotation_count": removed_annotations,
+            "was_labeled": was_labeled,
+            "total_images": total_images,
+            "labeled_count": labeled_count,
+            "annotation_count": len(builder.data.get("annotations") or []),
+        }
+
     def _ensure_dataset(
         self,
         paths: DatasetPaths,
@@ -1046,14 +1130,10 @@ class AnnotationService:
                     for ann in builder.data.get("annotations") or []
                 )
                 session = self._sessions.get(self._session_key(paths))
-                index = (
-                    session.dataset_index
-                    if session is not None and session.dataset_index is not None
-                    else self._open_index(paths)
-                )
                 if session is not None:
+                    index = session.dataset_index or self._open_index(paths)
                     session.dataset_index = index
-                index.set_labeled_for_file_name(file_name, has_labels)
+                    index.set_labeled_for_file_name(file_name, has_labels)
             except (KeyError, ValueError):
                 pass
 

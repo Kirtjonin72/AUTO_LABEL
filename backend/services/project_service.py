@@ -308,7 +308,12 @@ class ProjectService:
         project_dir = self._project_dir(project_id)
         if not project_dir.is_dir():
             raise FileNotFoundError(f"Project not found: {project_id}")
-        shutil.rmtree(project_dir)
+        try:
+            shutil.rmtree(project_dir)
+        except OSError as exc:
+            raise OSError(
+                f"Could not delete project files (close the project in the editor and retry): {exc}"
+            ) from exc
         return {"type": "project_deleted", "project_id": project_id}
 
     def _public_view(self, project: dict[str, Any]) -> dict[str, Any]:

@@ -43,6 +43,14 @@ class AnnotationStore:
         paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
         builder.save(paths.annotations_path)
 
+    def discard(self, paths: DatasetPaths) -> None:
+        key = str(paths.annotations_path.resolve())
+        with self._lock:
+            timer = self._timers.pop(key, None)
+            if timer is not None:
+                timer.cancel()
+            self._pending.pop(key, None)
+
     def _flush_key(self, key: str, paths: DatasetPaths) -> None:
         with self._lock:
             entry = self._pending.pop(key, None)

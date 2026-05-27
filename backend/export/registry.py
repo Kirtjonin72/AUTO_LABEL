@@ -183,3 +183,18 @@ def remove_export_format_files(export_dir: Path, fmt: str) -> bool:
         path.unlink(missing_ok=True)
         return True
     return False
+
+
+def remove_export_artifacts_for_image(export_dir: Path, file_name: str) -> None:
+    """Delete per-image export sidecars (YOLO/VOC/masks). Aggregate exports need re-sync."""
+    stem = Path(file_name).stem
+    candidates = [
+        export_dir / "labels" / f"{stem}.txt",
+        export_dir / "voc" / f"{stem}.xml",
+        export_dir / "instance_masks" / f"{stem}.png",
+        export_dir / "semantic_masks" / f"{stem}.png",
+        export_dir / "semantic_masks" / f"{stem}_preview.png",
+    ]
+    for path in candidates:
+        if path.is_file():
+            path.unlink(missing_ok=True)

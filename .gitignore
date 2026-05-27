@@ -10,6 +10,7 @@ frontend/**/Generated.xcconfig
 frontend/**/flutter_export_environment.sh
 
 # Project-specific
+user_data/
 backend/.venv/
 backend/checkpoints/
 checkpoints/

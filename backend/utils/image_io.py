@@ -44,6 +44,17 @@ def numbered_image_name(index: int) -> str:
     return f"{index:04d}.jpg"
 
 
+def next_numbered_image_index(folder: Path) -> int:
+    """Highest existing numbered index in folder (0 when empty)."""
+    max_num = 0
+    count = 0
+    for path in list_sorted_images(folder):
+        count += 1
+        if path.stem.isdigit():
+            max_num = max(max_num, int(path.stem))
+    return max(max_num, count)
+
+
 def with_numbered_names(
     items: list[tuple[str, Path | None, np.ndarray | None]],
 ) -> list[tuple[str, Path | None, np.ndarray | None]]:

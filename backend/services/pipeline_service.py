@@ -30,6 +30,26 @@ _PIPELINE_RUNNERS = {
 }
 
 
+def _labeled_file_names(builder: CocoBuilder) -> set[str]:
+    labeled_ids = {
+        int(ann["image_id"])
+        for ann in builder.data.get("annotations") or []
+    }
+    return {
+        str(image["file_name"])
+        for image in builder.data.get("images") or []
+        if int(image["id"]) in labeled_ids
+    }
+
+
+def _unlabeled_items(
+    items: list[tuple[str, Path | None, Any]],
+    builder: CocoBuilder,
+) -> list[tuple[str, Path | None, Any]]:
+    labeled = _labeled_file_names(builder)
+    return [item for item in items if item[0] not in labeled]
+
+
 class PipelineService:
     _PIPELINE_SAVE_EVERY = 100
 
@@ -49,7 +69,7 @@ class PipelineService:
         try:
             items = collect_image_paths(
                 image_paths=request.image_paths,
-                folder_path=request.folder_path,
+                folder_path=request.folder_path if not request.image_paths else None,
                 video_path=request.video_path,
                 frame_stride=request.frame_stride,
             )
@@ -59,7 +79,31 @@ class PipelineService:
             yield {"type": "error", "message": str(exc)}
             return
 
+        ann_path = (
+            Path(request.annotations_path)
+            if request.annotations_path
+            else Path(request.output_dir) / "annotations.json"
+        )
+        dataset_builder = CocoBuilder.from_file(ann_path) if ann_path.is_file() else None
+
+        skipped_labeled = 0
+        if request.in_place and not request.image_paths and dataset_builder is not None:
+            before = len(items)
+            items = _unlabeled_items(items, dataset_builder)
+            skipped_labeled = before - len(items)
+
         if not items:
+            if skipped_labeled > 0:
+                yield {
+                    "type": "pipeline_result",
+                    "status": "completed",
+                    "pipeline_mode": request.pipeline_mode,
+                    "images_processed": 0,
+                    "images_skipped": skipped_labeled,
+                    "message": "All images already have labels",
+                    "project_id": request.project_id,
+                }
+                return
             yield {"type": "error", "message": "No input images found"}
             return
 
@@ -70,6 +114,11 @@ class PipelineService:
             "pipeline_mode": request.pipeline_mode,
             "current": 0,
             "target": total,
+            "detail": (
+                f"Skipping {skipped_labeled} already labeled"
+                if skipped_labeled > 0
+                else None
+            ),
         }
 
         output_dir = Path(request.output_dir)
@@ -77,14 +126,6 @@ class PipelineService:
         if not request.in_place:
             (output_dir / "images").mkdir(parents=True, exist_ok=True)
         preview_all: list[dict[str, Any]] = []
-        dataset_builder = None
-        ann_path = (
-            Path(request.annotations_path)
-            if request.annotations_path
-            else output_dir / "annotations.json"
-        )
-        if ann_path.is_file():
-            dataset_builder = CocoBuilder.from_file(ann_path)
 
         for index, item in enumerate(items, start=1):
             file_name = item[0]
@@ -150,6 +191,7 @@ class PipelineService:
             "status": "completed",
             "pipeline_mode": request.pipeline_mode,
             "images_processed": total,
+            "images_skipped": skipped_labeled,
             "export": export_summary,
             "preview": preview_all,
             "project_id": request.project_id,

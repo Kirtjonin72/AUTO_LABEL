@@ -19,7 +19,7 @@ from backend.config import (
     MINING_MAX_SEARCH_BATCHES,
     RETRIEVAL_BATCH_MULTIPLIER,
 )
-from backend.utils.purge import purge_directory
+from backend.utils.image_io import next_numbered_image_index
 from backend.retrieval.clip_scorer import ClipScorer
 from backend.retrieval.pipeline import PipelineProgress, SmartRetrievalPipeline
 from backend.retrieval.registry import (
@@ -30,7 +30,7 @@ from backend.retrieval.registry import (
 )
 from backend.retrieval.validator import ClipValidator
 from backend.services.annotation_service import AnnotationService
-from backend.services.image_paths import purge_mined_images, resolve_images_dir
+from backend.services.image_paths import resolve_images_dir
 from backend.services.pipeline_service import PipelineService
 from backend.services.types import PipelineMode
 from backend.utils.ai_executor import run_in_ai_thread
@@ -120,16 +120,6 @@ def _resolve_workspace_paths(
     return base, images_dir, None
 
 
-def _purge_export_artifacts(export_dir: Path) -> None:
-    for name in ("annotations_rle.json",):
-        artifact = export_dir / name
-        if artifact.is_file():
-            artifact.unlink(missing_ok=True)
-    labels_dir = export_dir / "labels"
-    if labels_dir.is_dir():
-        shutil.rmtree(labels_dir, ignore_errors=True)
-
-
 class GlobalMiningAgent:
     """Multi-source image retrieval with CLIP validation and optional SAM labeling."""
 
@@ -165,27 +155,8 @@ class GlobalMiningAgent:
 
         output_dir, images_dir, project_id = _resolve_workspace_paths(request)
         annotation_service = AnnotationService()
-        if project_id:
-            from backend.services.project_service import ProjectService
-
-            project = ProjectService()._read_project(project_id)
-            paths = ProjectService().dataset_paths(project_id)
-            annotation_mode = str(project.get("annotation_mode", "bbox"))
-            if request.label_images and request.pipeline_mode != "detection":
-                annotation_mode = "segmentation"
-            annotation_service.reset_manifest(
-                paths,
-                annotation_mode=annotation_mode,
-                category_name=request.prompt,
-            )
-        else:
-            legacy_ann = output_dir / "annotations.json"
-            if legacy_ann.is_file():
-                legacy_ann.unlink(missing_ok=True)
-
-        purge_mined_images(images_dir)
+        image_index_offset = next_numbered_image_index(images_dir)
         images_dir.mkdir(parents=True, exist_ok=True)
-        _purge_export_artifacts(output_dir)
 
         mining_cache = Path(tempfile.mkdtemp(prefix="autolabel_retrieval_"))
         try:
@@ -222,6 +193,7 @@ class GlobalMiningAgent:
                     progress_events,
                     mining_cache,
                     clip_scorer,
+                    image_index_offset=image_index_offset,
                 )
             )
 
@@ -275,7 +247,6 @@ class GlobalMiningAgent:
 
             if len(verified_paths) < request.total_images:
                 if len(verified_paths) == 0:
-                    purge_directory(images_dir)
                     if scanned_count == 0:
                         message = (
                             f"No usable candidates found for prompt {request.prompt!r}. "
@@ -308,15 +279,16 @@ class GlobalMiningAgent:
             else:
                 partial_warning = None
 
-            if not request.label_images:
-                if project_id:
-                    from backend.services.project_service import ProjectService
+            if project_id:
+                from backend.services.project_service import ProjectService
 
-                    paths = ProjectService().dataset_paths(project_id)
-                    await asyncio.to_thread(
-                        annotation_service.sync_manifest_from_disk,
-                        paths,
-                    )
+                paths = ProjectService().dataset_paths(project_id)
+                await asyncio.to_thread(
+                    annotation_service.sync_manifest_from_disk,
+                    paths,
+                )
+
+            if not request.label_images:
                 result: dict[str, Any] = {
                     "type": "agent_result",
                     "status": "completed",
@@ -524,6 +496,8 @@ class GlobalMiningAgent:
         progress_events: asyncio.Queue[dict[str, Any] | None],
         cache_dir: Path,
         clip_scorer: ClipScorer | None,
+        *,
+        image_index_offset: int = 0,
     ) -> tuple[list[Path], int]:
         try:
             sources = select_sources(cache_dir, search_backends)
@@ -557,6 +531,7 @@ class GlobalMiningAgent:
                 batch_multiplier=RETRIEVAL_BATCH_MULTIPLIER,
                 max_batches_per_source=MINING_MAX_SEARCH_BATCHES,
                 clip_scorer=clip_scorer,
+                image_index_offset=image_index_offset,
             )
 
             verified_paths, scanned_count = await run_in_ai_thread(
