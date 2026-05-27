@@ -12,7 +12,6 @@ from backend.ai.loaders.florence import FlorenceModelHandle
 TASK_PHRASE_GROUNDING = "<CAPTION_TO_PHRASE_GROUNDING>"
 TASK_OPEN_VOCAB = "<OPEN_VOCABULARY_DETECTION>"
 TASK_REGION_CATEGORY = "<REGION_TO_CATEGORY>"
-TASK_DETAILED_CAPTION = "<DETAILED_CAPTION>"
 
 
 @dataclass(frozen=True)
@@ -54,23 +53,6 @@ def _run_task(
         image_size=(image.width, image.height),
     )
     return parsed.get(task_key, parsed)
-
-
-def detailed_caption(
-    handle: FlorenceModelHandle,
-    image: Image.Image,
-) -> str:
-    result = _run_task(handle, image, TASK_DETAILED_CAPTION, max_new_tokens=256)
-    if isinstance(result, dict):
-        for key in (TASK_DETAILED_CAPTION, "caption", "description"):
-            value = result.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-            if isinstance(value, list) and value:
-                return str(value[0]).strip()
-    if isinstance(result, str):
-        return result.strip()
-    return ""
 
 
 def phrase_grounding(

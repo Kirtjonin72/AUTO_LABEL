@@ -38,12 +38,6 @@ def preload_segmentation_model(factory: AIEngineFactory) -> None:
         factory.get_sam2()
 
 
-def preload_labeling_models(factory: AIEngineFactory, pipeline_mode: str) -> None:
-    """Load segmentation and, when needed, Florence before auto-labeling."""
-    preload_segmentation_model(factory)
-    preload_florence_if_needed(factory, pipeline_mode)
-
-
 def preload_florence_if_needed(factory: AIEngineFactory, pipeline_mode: str) -> None:
     if is_sam3_model(factory.config.segmentation_model or ""):
         return

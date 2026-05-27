@@ -158,11 +158,6 @@ class AnnotationService:
             index = self._rebuild_dataset_index(paths, builder, images_dir, session)
         return index
 
-    def _invalidate_session(self, paths: DatasetPaths) -> None:
-        session = self._sessions.pop(self._session_key(paths), None)
-        if session is not None and session.dataset_index is not None:
-            session.dataset_index.close()
-
     def load_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         paths.export_dir.mkdir(parents=True, exist_ok=True)

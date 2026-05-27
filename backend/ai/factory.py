@@ -115,10 +115,6 @@ class AIEngineFactory:
         self._sam3.load()
         return self._sam3
 
-    def offload_all(self) -> None:
-        self._offload_florence()
-        self._offload_segmentation()
-
     def _resolve_device(self) -> str:
         if self._config.device == "cuda" and torch.cuda.is_available():
             return "cuda"
