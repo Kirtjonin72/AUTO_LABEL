@@ -5,34 +5,85 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket
 
-from backend.ai.factory import AIEngineFactory
-from backend.retrieval.registry import list_retrieval_sources_metadata, missing_sources_message
-from backend.services.agent_service import GlobalMiningAgent
-from backend.services.annotation_service import AnnotationService
-from backend.services.pipeline_service import PipelineService
+from backend.server.service_container import ServiceContainer
 from backend.utils.ai_executor import run_in_ai_thread
-from backend.services.project_service import ProjectService
+
+if TYPE_CHECKING:
+    from backend.ai.factory import AIEngineFactory
+    from backend.services.annotation_service import AnnotationService
 
 logger = logging.getLogger(__name__)
+
+
+async def dispatch_command(
+    raw: str,
+    services: ServiceContainer,
+    websocket: WebSocket,
+) -> dict[str, Any] | None:
+    try:
+        message = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"type": "error", "message": "Invalid JSON payload"}
+
+    command = message.get("command")
+    payload = message.get("payload", {})
+
+    response = handle_engine_command(command, payload, services)
+    if response is not None:
+        return response
+
+    response = handle_project_command(command, payload, services)
+    if response is not None:
+        return response
+
+    if await handle_streaming_command(command, payload, services, websocket):
+        return None
+
+    response = handle_annotation_command(command, payload, services.annotations)
+    if response is not None:
+        if (
+            command == "load_dataset"
+            and response.get("type") == "dataset_loaded"
+            and response.get("project_id")
+        ):
+            services.projects.update_cached_stats(
+                str(response["project_id"]),
+                image_count=int(response.get("total_images") or 0),
+                has_labels=int(response.get("labeled_count") or 0) > 0,
+            )
+        return response
+
+    if command == "sam_point_mask":
+        return await handle_sam_point_mask(payload, services.annotations, services.factory)
+
+    if command == "preload_sam":
+        return await handle_preload_sam(payload, services.factory)
+
+    return {"type": "error", "message": f"Unknown command: {command}"}
 
 
 def handle_engine_command(
     command: str,
     payload: dict[str, Any],
-    factory: AIEngineFactory,
+    services: ServiceContainer,
 ) -> dict[str, Any] | None:
     if command == "ping":
         return {"type": "pong"}
 
     if command == "update_engine_config":
-        config = factory.update_config(payload)
+        config = services.factory.update_config(payload)
         return {"type": "engine_config_updated", "data": config.to_dict()}
 
     if command == "list_retrieval_sources":
+        from backend.retrieval.registry import (
+            list_retrieval_sources_metadata,
+            missing_sources_message,
+        )
+
         sources = list_retrieval_sources_metadata()
         response: dict[str, Any] = {
             "type": "retrieval_sources",
@@ -48,9 +99,10 @@ def handle_engine_command(
 def handle_project_command(
     command: str,
     payload: dict[str, Any],
-    projects: ProjectService,
-    annotations: AnnotationService | None = None,
+    services: ServiceContainer,
 ) -> dict[str, Any] | None:
+    projects = services.projects
+
     if command == "list_projects":
         return projects.list_projects()
 
@@ -83,8 +135,7 @@ def handle_project_command(
     if command == "delete_project":
         try:
             project_id = str(payload["project_id"])
-            if annotations is not None:
-                annotations.release_project(project_id, projects)
+            services.annotations.release_project(project_id, projects)
             return projects.delete_project(project_id)
         except (FileNotFoundError, OSError) as exc:
             return {"type": "error", "message": str(exc)}
@@ -95,19 +146,18 @@ def handle_project_command(
 async def handle_streaming_command(
     command: str,
     payload: dict[str, Any],
-    pipeline_service: PipelineService,
-    agent: GlobalMiningAgent,
+    services: ServiceContainer,
     websocket: WebSocket,
 ) -> bool:
     """Returns True when the command was handled (response streamed on socket)."""
     if command == "run_pipeline":
-        async for event in pipeline_service.run(payload):
+        async for event in services.pipeline_service.run(payload):
             await websocket.send_text(json.dumps(event))
         return True
 
     if command == "run_agent":
         try:
-            async for event in agent.run(payload):
+            async for event in services.agent.run(payload):
                 await websocket.send_text(json.dumps(event))
         except Exception as exc:
             logger.exception("run_agent failed")

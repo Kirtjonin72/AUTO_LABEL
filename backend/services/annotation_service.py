@@ -66,9 +66,18 @@ class AnnotationService:
             return 0, 0
         return len(files), max(int(path.stat().st_mtime_ns) for path in files)
 
-    def _touch_session(self, paths: DatasetPaths, builder: CocoBuilder, images_dir: Path) -> None:
+    def _touch_session(
+        self,
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+        images_dir: Path,
+        *,
+        image_count: int | None = None,
+        images_max_mtime_ns: int | None = None,
+    ) -> None:
         coco_path = paths.annotations_path
-        count, max_mtime = self._images_dir_fingerprint(images_dir)
+        if image_count is None or images_max_mtime_ns is None:
+            image_count, images_max_mtime_ns = self._images_dir_fingerprint(images_dir)
         coco_mtime = int(coco_path.stat().st_mtime_ns) if coco_path.is_file() else 0
         key = self._session_key(paths)
         existing = self._sessions.get(key)
@@ -76,8 +85,8 @@ class AnnotationService:
             builder=builder,
             images_dir=images_dir,
             coco_mtime_ns=coco_mtime,
-            image_count=count,
-            images_max_mtime_ns=max_mtime,
+            image_count=image_count,
+            images_max_mtime_ns=images_max_mtime_ns,
             dataset_index=existing.dataset_index if existing else None,
         )
 
@@ -101,6 +110,10 @@ class AnnotationService:
         builder: CocoBuilder,
         images_dir: Path,
         session: _DatasetSession,
+        *,
+        image_count: int | None = None,
+        images_max_mtime_ns: int | None = None,
+        coco_mtime_ns: int | None = None,
     ) -> DatasetIndex:
         index = session.dataset_index or self._open_index(paths)
         self._ensure_session_indexes(session, builder)
@@ -131,17 +144,19 @@ class AnnotationService:
                     "labeled": image_id in labeled_ids,
                 }
             )
-        count, max_mtime = self._images_dir_fingerprint(images_dir)
-        coco_mtime = (
-            int(paths.annotations_path.stat().st_mtime_ns)
-            if paths.annotations_path.is_file()
-            else 0
-        )
+        if image_count is None or images_max_mtime_ns is None:
+            image_count, images_max_mtime_ns = self._images_dir_fingerprint(images_dir)
+        if coco_mtime_ns is None:
+            coco_mtime_ns = (
+                int(paths.annotations_path.stat().st_mtime_ns)
+                if paths.annotations_path.is_file()
+                else 0
+            )
         index.rebuild(
             entries,
-            image_count=count,
-            images_max_mtime_ns=max_mtime,
-            coco_mtime_ns=coco_mtime,
+            image_count=image_count,
+            images_max_mtime_ns=images_max_mtime_ns,
+            coco_mtime_ns=coco_mtime_ns,
         )
         session.dataset_index = index
         return index
@@ -155,7 +170,10 @@ class AnnotationService:
         *,
         rebuild: bool = False,
     ) -> DatasetIndex:
-        count, max_mtime = self._images_dir_fingerprint(images_dir)
+        count = session.image_count
+        max_mtime = session.images_max_mtime_ns
+        if count <= 0 and max_mtime <= 0:
+            count, max_mtime = self._images_dir_fingerprint(images_dir)
         coco_mtime = (
             int(paths.annotations_path.stat().st_mtime_ns)
             if paths.annotations_path.is_file()
@@ -168,7 +186,15 @@ class AnnotationService:
             images_max_mtime_ns=max_mtime,
             coco_mtime_ns=coco_mtime,
         ):
-            index = self._rebuild_dataset_index(paths, builder, images_dir, session)
+            index = self._rebuild_dataset_index(
+                paths,
+                builder,
+                images_dir,
+                session,
+                image_count=count,
+                images_max_mtime_ns=max_mtime,
+                coco_mtime_ns=coco_mtime,
+            )
         return index
 
     def load_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -230,7 +256,6 @@ class AnnotationService:
             builder,
             images_dir,
             session,
-            rebuild=offset == 0,
         )
         limit_raw = payload.get("limit")
         if limit_raw is None:
@@ -785,14 +810,44 @@ class AnnotationService:
             return session.builder, session.images_dir, False
 
         if coco_path.is_file():
+            index = self._open_index(paths)
+            if needs_sync and index.is_fresh(
+                image_count=image_count,
+                images_max_mtime_ns=images_max_mtime,
+                coco_mtime_ns=coco_mtime,
+            ):
+                builder = CocoBuilder.from_file(coco_path)
+                self._touch_session(
+                    paths,
+                    builder,
+                    images_dir,
+                    image_count=image_count,
+                    images_max_mtime_ns=images_max_mtime,
+                )
+                if file_name:
+                    self._reconcile_single_image(builder, images_dir, file_name)
+                return builder, images_dir, imported_yolo
+
             builder = CocoBuilder.from_file(coco_path)
             if needs_sync:
-                self._sync_images(builder, images_dir)
+                stored_mtime = index.get_meta("images_max_mtime_ns")
+                images_manifest_stale = (
+                    image_count != len(builder.data.get("images") or [])
+                    or stored_mtime != str(images_max_mtime)
+                )
+                if images_manifest_stale:
+                    self._sync_images(builder, images_dir)
                 if self._reconcile_image_dimensions(builder, images_dir):
                     builder.data.setdefault("info", {})["dimensions_reconciled"] = True
                     builder.save(coco_path)
                     coco_mtime = int(coco_path.stat().st_mtime_ns)
-            self._touch_session(paths, builder, images_dir)
+            self._touch_session(
+                paths,
+                builder,
+                images_dir,
+                image_count=image_count,
+                images_max_mtime_ns=images_max_mtime,
+            )
             if file_name:
                 self._reconcile_single_image(builder, images_dir, file_name)
             return builder, images_dir, imported_yolo

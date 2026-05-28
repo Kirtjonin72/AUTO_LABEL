@@ -12,6 +12,7 @@ import numpy as np
 
 from backend.config import PROJECTS_DIR
 from backend.services.annotation_mode import set_annotation_mode
+from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.dataset_paths import DatasetPaths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
 from backend.utils.image_io import list_sorted_images
@@ -316,6 +317,53 @@ class ProjectService:
             ) from exc
         return {"type": "project_deleted", "project_id": project_id}
 
+    def update_cached_stats(
+        self,
+        project_id: str,
+        *,
+        image_count: int | None = None,
+        has_labels: bool | None = None,
+    ) -> None:
+        try:
+            project = self._read_project(project_id)
+        except FileNotFoundError:
+            return
+
+        changed = False
+        if image_count is not None and project.get("image_count") != image_count:
+            project["image_count"] = image_count
+            changed = True
+        if has_labels is not None and project.get("has_labels") != has_labels:
+            project["has_labels"] = has_labels
+            changed = True
+        if changed:
+            self._write_project(project)
+
+    @staticmethod
+    def _dataset_index_stats(project_dir: Path) -> tuple[int | None, bool | None]:
+        db_path = index_db_path(project_dir)
+        if not db_path.is_file():
+            return None, None
+        index = DatasetIndex(db_path)
+        try:
+            total = index.total_count()
+            if total <= 0:
+                return None, None
+            return total, index.labeled_count() > 0
+        finally:
+            index.close()
+
+    @staticmethod
+    def _annotations_has_labels(annotations_path: Path) -> bool:
+        if not annotations_path.is_file():
+            return False
+        try:
+            payload = json.loads(annotations_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        annotations = payload.get("annotations")
+        return isinstance(annotations, list) and bool(annotations)
+
     def _public_view(self, project: dict[str, Any]) -> dict[str, Any]:
         project_id = str(project["id"])
         project_dir = self._project_dir(project_id)
@@ -332,15 +380,26 @@ class ProjectService:
                 cover_path = str(candidate)
                 cover_revision = int(candidate.stat().st_mtime * 1000)
 
-        image_count = len(list_sorted_images(images_dir)) if has_images_dir else 0
+        index_total, index_has_labels = self._dataset_index_stats(project_dir)
+
+        image_count = project.get("image_count")
+        if index_total is not None:
+            resolved_image_count = index_total
+        elif has_images_dir and isinstance(image_count, int) and image_count >= 0:
+            resolved_image_count = image_count
+        else:
+            resolved_image_count = (
+                len(list_sorted_images(images_dir)) if has_images_dir else 0
+            )
+
         annotations_path = project_dir / "annotations.json"
-        has_labels = False
-        if annotations_path.is_file():
-            try:
-                payload = json.loads(annotations_path.read_text(encoding="utf-8"))
-                has_labels = bool(payload.get("annotations"))
-            except json.JSONDecodeError:
-                has_labels = False
+        cached_has_labels = project.get("has_labels")
+        if index_has_labels is not None:
+            has_labels = index_has_labels
+        elif isinstance(cached_has_labels, bool):
+            has_labels = cached_has_labels
+        else:
+            has_labels = self._annotations_has_labels(annotations_path)
 
         return {
             "id": project_id,
@@ -351,7 +410,7 @@ class ProjectService:
             "annotation_mode": str(project.get("annotation_mode") or "bbox"),
             "cover_path": cover_path,
             "cover_revision": cover_revision,
-            "image_count": image_count,
+            "image_count": resolved_image_count,
             "has_labels": has_labels,
             "has_images_dir": has_images_dir,
             "created_at": project.get("created_at"),
