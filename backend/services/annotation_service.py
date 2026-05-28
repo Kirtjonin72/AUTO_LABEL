@@ -1175,6 +1175,89 @@ class AnnotationService:
             "categories": builder.data.get("categories") or [],
         }
 
+    def rename_category(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        category_id = int(payload["category_id"])
+        normalized = str(payload.get("name") or "").strip()
+        if not normalized:
+            raise ValueError("Category name cannot be empty")
+
+        builder, _, _ = self._ensure_dataset(paths)
+        categories = builder.data.get("categories") or []
+        if not any(int(category["id"]) == category_id for category in categories):
+            raise ValueError(f"Category not found: {category_id}")
+
+        for category in categories:
+            if (
+                int(category["id"]) != category_id
+                and str(category["name"]).strip().lower() == normalized.lower()
+            ):
+                raise ValueError(f"Category already exists: {normalized}")
+
+        for category in categories:
+            if int(category["id"]) == category_id:
+                category["name"] = normalized
+                break
+
+        self._save_edits(paths, builder, flush=True)
+        return {
+            "type": "category_renamed",
+            "category": {"id": category_id, "name": normalized},
+            "categories": builder.data.get("categories") or [],
+        }
+
+    def delete_category(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        category_id = int(payload["category_id"])
+        builder, images_dir, _ = self._ensure_dataset(paths)
+        categories = builder.data.get("categories") or []
+        if len(categories) <= 1:
+            raise ValueError("Cannot delete the last class")
+        if not any(int(category["id"]) == category_id for category in categories):
+            raise ValueError(f"Category not found: {category_id}")
+
+        before = len(builder.data.get("annotations") or [])
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["category_id"]) != category_id
+        ]
+        removed_annotations = before - len(builder.data.get("annotations") or [])
+        builder.data["categories"] = [
+            category
+            for category in categories
+            if int(category["id"]) != category_id
+        ]
+        self._save_edits(paths, builder, flush=True)
+        if paths.project_id:
+            purge_stray_annotations(paths)
+
+        key = self._session_key(paths)
+        session = self._sessions.get(key)
+        if session is not None and images_dir is not None:
+            self._touch_session(paths, builder, images_dir)
+            self._rebuild_dataset_index(paths, builder, images_dir, session)
+            self._invalidate_session_indexes(session)
+            labeled_count = session.dataset_index.labeled_count() if session.dataset_index else 0
+        else:
+            labeled_count = sum(
+                1
+                for entry in builder.data.get("images") or []
+                if any(
+                    int(ann["image_id"]) == int(entry["id"])
+                    for ann in builder.data.get("annotations") or []
+                )
+            )
+
+        return {
+            "type": "category_deleted",
+            "category_id": category_id,
+            "categories": builder.data.get("categories") or [],
+            "annotation_count": len(builder.data.get("annotations") or []),
+            "removed_annotation_count": removed_annotations,
+            "labeled_count": labeled_count,
+        }
+
     @staticmethod
     def _bresenham_line(x0: int, y0: int, x1: int, y1: int):
         dx = abs(x1 - x0)

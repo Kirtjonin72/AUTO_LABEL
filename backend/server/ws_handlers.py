@@ -151,6 +151,18 @@ def handle_annotation_command(
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
 
+    if command == "rename_category":
+        try:
+            return annotations.rename_category(payload)
+        except ValueError as exc:
+            return {"type": "error", "message": str(exc)}
+
+    if command == "delete_category":
+        try:
+            return annotations.delete_category(payload)
+        except ValueError as exc:
+            return {"type": "error", "message": str(exc)}
+
     if command == "delete_annotation":
         return annotations.delete_annotation(payload)
 
