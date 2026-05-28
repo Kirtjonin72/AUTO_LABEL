@@ -93,6 +93,12 @@ def handle_engine_command(
             response["message"] = missing_sources_message()
         return response
 
+    if command == "stop_agent":
+        return {
+            "type": "agent_stop_requested",
+            "accepted": services.agent.request_stop(),
+        }
+
     return None
 
 

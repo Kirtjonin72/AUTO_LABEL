@@ -153,3 +153,32 @@ class DatasetIndex:
             (1 if labeled else 0, file_name),
         )
         self.connect().commit()
+
+    def remove_image_by_file_name(
+        self,
+        file_name: str,
+        *,
+        image_count: int,
+        images_max_mtime_ns: int,
+        coco_mtime_ns: int,
+    ) -> bool:
+        conn = self.connect()
+        row = conn.execute(
+            "SELECT sort_index FROM images WHERE file_name = ?",
+            (file_name,),
+        ).fetchone()
+        if row is None:
+            return False
+
+        deleted_sort = int(row["sort_index"])
+        conn.execute("DELETE FROM images WHERE file_name = ?", (file_name,))
+        conn.execute(
+            "UPDATE images SET sort_index = sort_index - 1 WHERE sort_index > ?",
+            (deleted_sort,),
+        )
+        conn.commit()
+        self.set_meta("image_count", str(image_count))
+        self.set_meta("images_max_mtime_ns", str(images_max_mtime_ns))
+        self.set_meta("coco_mtime_ns", str(coco_mtime_ns))
+        self.set_meta("entry_count", str(self.total_count()))
+        return True

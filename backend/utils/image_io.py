@@ -18,6 +18,20 @@ def list_sorted_images(folder: Path) -> list[Path]:
     return sorted(files, key=lambda p: p.name.lower())
 
 
+def images_dir_stats(folder: Path) -> tuple[int, int]:
+    """Return (image_count, max_mtime_ns) without sorting filenames."""
+    if not folder.is_dir():
+        return 0, 0
+    count = 0
+    max_mtime_ns = 0
+    for path in folder.iterdir():
+        if not path.is_file() or path.suffix.lower() not in _IMAGE_EXTENSIONS:
+            continue
+        count += 1
+        max_mtime_ns = max(max_mtime_ns, int(path.stat().st_mtime_ns))
+    return count, max_mtime_ns
+
+
 def extract_video_frames(video_path: Path, frame_stride: int = 1) -> list[tuple[str, np.ndarray]]:
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():

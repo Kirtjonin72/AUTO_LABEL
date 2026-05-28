@@ -70,10 +70,14 @@ class SmartRetrievalPipeline:
         prompt: str,
         num_images_needed: int,
         progress_callback: Callable[[PipelineProgress], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> tuple[list[Path], int]:
         """CPU staging and GPU CLIP ranking overlap via a bounded producer queue."""
         if num_images_needed <= 0:
             raise ValueError("num_images_needed must be positive")
+
+        def stopped() -> bool:
+            return should_stop() if should_stop is not None else False
 
         tags = prompt.strip()
         verified: list[Path] = []
@@ -86,6 +90,9 @@ class SmartRetrievalPipeline:
             with state_lock:
                 return state["verified"] >= num_images_needed
 
+        def should_continue() -> bool:
+            return not target_reached() and not stopped()
+
         def emit(progress: PipelineProgress) -> None:
             if progress_callback is not None:
                 progress_callback(progress)
@@ -96,7 +103,7 @@ class SmartRetrievalPipeline:
                     prompt,
                     num_images_needed,
                     stage_queue,
-                    target_reached,
+                    should_continue,
                     emit,
                 )
             finally:
@@ -110,8 +117,11 @@ class SmartRetrievalPipeline:
         producer_thread.start()
 
         try:
-            while not target_reached():
-                item = stage_queue.get()
+            while should_continue():
+                try:
+                    item = stage_queue.get(timeout=0.5)
+                except queue.Empty:
+                    continue
                 if item is _STAGE_SENTINEL:
                     break
 
@@ -206,13 +216,13 @@ class SmartRetrievalPipeline:
         prompt: str,
         num_images_needed: int,
         stage_queue: queue.Queue[_QueuedCandidate | object],
-        target_reached: Callable[[], bool],
+        should_continue: Callable[[], bool],
         emit: Callable[[PipelineProgress], None],
     ) -> None:
         scanned = 0
 
         for source in self._sources:
-            if target_reached():
+            if not should_continue():
                 break
 
             source.reset()
@@ -234,9 +244,9 @@ class SmartRetrievalPipeline:
             empty_batches = 0
 
             for batch_index in range(self._max_batches_per_source):
-                if target_reached():
+                if not should_continue():
                     logger.info(
-                        "SmartRetrievalPipeline: target reached, stopping producer",
+                        "SmartRetrievalPipeline: stopping producer",
                     )
                     break
 
@@ -305,7 +315,7 @@ class SmartRetrievalPipeline:
                         if staged not in survivor_paths:
                             self._purge(staged)
                     for path, score in survivors:
-                        if target_reached():
+                        if not should_continue():
                             self._purge(path)
                             continue
                         logger.debug(

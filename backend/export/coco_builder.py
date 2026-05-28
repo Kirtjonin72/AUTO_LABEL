@@ -100,9 +100,17 @@ class CocoBuilder:
         ann["area"] = area
         return ann
 
-    def save(self, path: Path) -> None:
+    def save(self, path: Path, *, pretty: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        if pretty:
+            payload = json.dumps(self.data, indent=2, ensure_ascii=False)
+        else:
+            payload = json.dumps(
+                self.data,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        path.write_text(payload, encoding="utf-8")
 
     def merge(self, other: "CocoBuilder") -> None:
         image_id_map: dict[int, int] = {}

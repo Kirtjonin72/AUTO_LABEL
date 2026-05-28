@@ -4,6 +4,7 @@ import asyncio
 import logging
 import shutil
 import tempfile
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -126,6 +127,13 @@ class GlobalMiningAgent:
     def __init__(self, factory: AIEngineFactory, pipeline_service: PipelineService) -> None:
         self._factory = factory
         self._pipeline_service = pipeline_service
+        self._cancel_event: threading.Event | None = None
+
+    def request_stop(self) -> bool:
+        if self._cancel_event is None:
+            return False
+        self._cancel_event.set()
+        return True
 
     async def run(self, payload: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         try:
@@ -159,6 +167,8 @@ class GlobalMiningAgent:
         images_dir.mkdir(parents=True, exist_ok=True)
 
         mining_cache = Path(tempfile.mkdtemp(prefix="autolabel_retrieval_"))
+        self._cancel_event = threading.Event()
+        stopped_early = False
         try:
             clip_scorer = ClipScorer.create_if_enabled()
             if clip_scorer is None:
@@ -199,6 +209,9 @@ class GlobalMiningAgent:
 
             clip_wait_seconds = 0
             while True:
+                if self._cancel_event.is_set():
+                    stopped_early = True
+
                 if mining_task.done() and progress_events.empty():
                     break
 
@@ -240,14 +253,36 @@ class GlobalMiningAgent:
 
             try:
                 verified_paths, scanned_count = await mining_task
+            except asyncio.CancelledError:
+                stopped_early = True
+                verified_paths, scanned_count = [], 0
             except Exception as exc:
                 logger.exception("Smart retrieval failed")
                 yield {"type": "error", "message": f"Mining failed: {exc}"}
                 return
 
+            if stopped_early:
+                yield {
+                    "type": "agent_progress",
+                    "status": "mining",
+                    "current": len(verified_paths),
+                    "target": request.total_images,
+                    "phase": "mining",
+                    "detail": (
+                        f"Stopped after downloading {len(verified_paths)} image(s). "
+                        + (
+                            "Starting auto labeling..."
+                            if request.label_images and verified_paths
+                            else "Finishing..."
+                        )
+                    ),
+                }
+
             if len(verified_paths) < request.total_images:
                 if len(verified_paths) == 0:
-                    if scanned_count == 0:
+                    if stopped_early:
+                        message = "Download stopped before any image was saved."
+                    elif scanned_count == 0:
                         message = (
                             f"No usable candidates found for prompt {request.prompt!r}. "
                             "Configure at least one retrieval source in .env."
@@ -261,20 +296,27 @@ class GlobalMiningAgent:
                     yield {"type": "error", "message": message}
                     return
 
-                yield {
-                    "type": "agent_progress",
-                    "status": "mining",
-                    "current": len(verified_paths),
-                    "target": request.total_images,
-                    "phase": "mining",
-                    "detail": (
-                        f"Verified {len(verified_paths)} of {request.total_images} "
-                        f"(scanned {scanned_count} candidates). Continuing with available images..."
-                    ),
-                }
+                elif not stopped_early:
+                    yield {
+                        "type": "agent_progress",
+                        "status": "mining",
+                        "current": len(verified_paths),
+                        "target": request.total_images,
+                        "phase": "mining",
+                        "detail": (
+                            f"Verified {len(verified_paths)} of {request.total_images} "
+                            f"(scanned {scanned_count} candidates). "
+                            "Continuing with available images..."
+                        ),
+                    }
                 partial_warning = (
-                    f"Only verified {len(verified_paths)} of {request.total_images} "
-                    f"required images (scanned {scanned_count} candidates)."
+                    f"Stopped after downloading {len(verified_paths)} of "
+                    f"{request.total_images} requested images."
+                    if stopped_early
+                    else (
+                        f"Only verified {len(verified_paths)} of {request.total_images} "
+                        f"required images (scanned {scanned_count} candidates)."
+                    )
                 )
             else:
                 partial_warning = None
@@ -486,7 +528,11 @@ class GlobalMiningAgent:
                 elif event.get("type") == "error":
                     yield event
         finally:
+            self._cancel_event = None
             shutil.rmtree(mining_cache, ignore_errors=True)
+
+    def _should_stop_mining(self) -> bool:
+        return self._cancel_event is not None and self._cancel_event.is_set()
 
     async def _run_smart_retrieval(
         self,
@@ -539,6 +585,7 @@ class GlobalMiningAgent:
                 request.prompt,
                 request.total_images,
                 on_progress,
+                self._should_stop_mining,
             )
             return verified_paths, scanned_count
         finally:

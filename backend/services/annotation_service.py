@@ -32,7 +32,7 @@ from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.annotation_store import AnnotationStore
 from backend.services.image_paths import resolve_images_dir
 from backend.services.project_service import ProjectService
-from backend.utils.image_io import list_sorted_images, read_image_size
+from backend.utils.image_io import images_dir_stats, list_sorted_images, read_image_size
 
 
 @dataclass
@@ -61,10 +61,7 @@ class AnnotationService:
 
     @staticmethod
     def _images_dir_fingerprint(images_dir: Path) -> tuple[int, int]:
-        files = list_sorted_images(images_dir)
-        if not files:
-            return 0, 0
-        return len(files), max(int(path.stat().st_mtime_ns) for path in files)
+        return images_dir_stats(images_dir)
 
     def _touch_session(
         self,
@@ -706,7 +703,14 @@ class AnnotationService:
     def delete_dataset_image(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         file_name = str(payload["file_name"])
-        builder, images_dir, _ = self._ensure_dataset(paths, file_name=file_name)
+        key = self._session_key(paths)
+        session = self._sessions.get(key)
+        if session is not None:
+            builder = session.builder
+            images_dir = session.images_dir
+        else:
+            builder, images_dir, _ = self._ensure_dataset(paths, file_name=file_name)
+
         image = builder.find_image_by_name(file_name)
         image_id = int(image["id"])
 
@@ -716,16 +720,15 @@ class AnnotationService:
             if alt.is_file():
                 image_path = alt
 
-        removed_annotations = len(
-            [
-                ann
-                for ann in builder.data.get("annotations") or []
-                if int(ann["image_id"]) == image_id
-            ]
+        annotations = builder.data.get("annotations") or []
+        removed_annotations = sum(
+            1 for ann in annotations if int(ann["image_id"]) == image_id
         )
         was_labeled = removed_annotations > 0
 
+        deleted_mtime_ns = 0
         if image_path.is_file():
+            deleted_mtime_ns = int(image_path.stat().st_mtime_ns)
             image_path.unlink()
 
         builder.data["images"] = [
@@ -734,9 +737,7 @@ class AnnotationService:
             if int(entry["id"]) != image_id
         ]
         builder.data["annotations"] = [
-            ann
-            for ann in builder.data.get("annotations") or []
-            if int(ann["image_id"]) != image_id
+            ann for ann in annotations if int(ann["image_id"]) != image_id
         ]
 
         remove_export_artifacts_for_image(paths.export_dir, file_name)
@@ -745,16 +746,63 @@ class AnnotationService:
         if paths.project_id:
             purge_stray_annotations(paths)
 
-        key = self._session_key(paths)
-        session = self._sessions.get(key)
+        coco_mtime = (
+            int(paths.annotations_path.stat().st_mtime_ns)
+            if paths.annotations_path.is_file()
+            else 0
+        )
+
         if session is not None:
-            self._touch_session(paths, builder, images_dir)
-            self._rebuild_dataset_index(paths, builder, images_dir, session)
-            self._invalidate_session_indexes(session)
-            total_images = session.dataset_index.total_count() if session.dataset_index else 0
-            labeled_count = session.dataset_index.labeled_count() if session.dataset_index else 0
+            session.builder = builder
+            next_image_count = max(0, session.image_count - 1)
+            if deleted_mtime_ns >= session.images_max_mtime_ns:
+                next_image_count, next_max_mtime = self._images_dir_fingerprint(
+                    images_dir
+                )
+            else:
+                next_max_mtime = session.images_max_mtime_ns
+
+            index = session.dataset_index or self._open_index(paths)
+            session.dataset_index = index
+            if index.total_count() > 0:
+                removed_from_index = index.remove_image_by_file_name(
+                    file_name,
+                    image_count=next_image_count,
+                    images_max_mtime_ns=next_max_mtime,
+                    coco_mtime_ns=coco_mtime,
+                )
+                if not removed_from_index:
+                    index = self._rebuild_dataset_index(
+                        paths,
+                        builder,
+                        images_dir,
+                        session,
+                        image_count=next_image_count,
+                        images_max_mtime_ns=next_max_mtime,
+                        coco_mtime_ns=coco_mtime,
+                    )
+            session.coco_mtime_ns = coco_mtime
+            session.image_count = next_image_count
+            session.images_max_mtime_ns = next_max_mtime
+            self._remove_image_from_session_indexes(
+                session,
+                file_name=file_name,
+                image_id=image_id,
+            )
+            total_images = index.total_count() if index.total_count() > 0 else next_image_count
+            if index.total_count() > 0:
+                labeled_count = index.labeled_count()
+            else:
+                labeled_count = sum(
+                    1
+                    for entry in builder.data.get("images") or []
+                    if any(
+                        int(ann["image_id"]) == int(entry["id"])
+                        for ann in builder.data.get("annotations") or []
+                    )
+                )
         else:
-            total_images = len(list_sorted_images(images_dir))
+            total_images, _ = self._images_dir_fingerprint(images_dir)
             labeled_count = sum(
                 1
                 for entry in builder.data.get("images") or []
@@ -937,6 +985,18 @@ class AnnotationService:
         session.raw_by_image_id = None
         session.image_by_name = None
         session.categories_by_id = None
+
+    def _remove_image_from_session_indexes(
+        self,
+        session: _DatasetSession,
+        *,
+        file_name: str,
+        image_id: int,
+    ) -> None:
+        if session.image_by_name is not None:
+            session.image_by_name.pop(file_name, None)
+        if session.raw_by_image_id is not None:
+            session.raw_by_image_id.pop(image_id, None)
 
     def reset_manifest(
         self,
