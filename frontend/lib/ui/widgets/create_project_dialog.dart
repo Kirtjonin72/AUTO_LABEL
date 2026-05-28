@@ -1,0 +1,282 @@
+import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/models/autolabel_project.dart';
+import 'package:autolabel/providers/app_state_provider.dart';
+import 'package:autolabel/services/folder_picker_service.dart';
+import 'package:autolabel/ui/widgets/project_settings_dialog.dart';
+import 'package:autolabel/ui/widgets/project_cover_image.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+class CreateProjectDialog extends StatefulWidget {
+  const CreateProjectDialog({super.key});
+
+  @override
+  State<CreateProjectDialog> createState() => _CreateProjectDialogState();
+}
+
+class _CreateProjectDialogState extends State<CreateProjectDialog> {
+  final _nameController = TextEditingController();
+  final _imagesController = TextEditingController();
+  final _exportController = TextEditingController();
+  final _picker = const FolderPickerService();
+  bool _creating = false;
+  bool _showAdvanced = false;
+  String _annotationMode = 'bbox';
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _imagesController.dispose();
+    _exportController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImages() async {
+    final path = await _picker.pickDirectory(description: 'Select images folder');
+    if (path != null) {
+      _imagesController.text = path;
+    }
+  }
+
+  Future<void> _pickExport() async {
+    final path = await _picker.pickDirectory(description: 'Select export folder for labels');
+    if (path != null) {
+      _exportController.text = path;
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_creating) {
+      return;
+    }
+    setState(() => _creating = true);
+    final created = await context.read<AppStateProvider>().createProject(
+          name: _nameController.text.trim().isEmpty ? null : _nameController.text,
+          imagesDir: _imagesController.text.trim().isEmpty ? null : _imagesController.text,
+          exportDir: _exportController.text.trim().isEmpty ? null : _exportController.text,
+          annotationMode: _annotationMode,
+        );
+    if (!mounted) {
+      return;
+    }
+    setState(() => _creating = false);
+    if (created) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Create project'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _nameController,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Project name',
+                hintText: 'New Project #1',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 16),
+            Text('Labeling type', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'bbox',
+                  label: Text('Detection'),
+                  icon: Icon(Icons.crop_square, size: 18),
+                ),
+                ButtonSegment(
+                  value: 'segmentation',
+                  label: Text('Segmentation'),
+                  icon: Icon(Icons.polyline, size: 18),
+                ),
+              ],
+              selected: {_annotationMode},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  setState(() => _annotationMode = selection.first);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _annotationMode == 'bbox'
+                  ? 'Bounding boxes · exports: ${AppConstants.exportFormatsForProjectAnnotationMode('bbox').map(AppConstants.exportFormatShortLabel).join(', ')}'
+                  : 'Polygon masks · exports: ${AppConstants.exportFormatsForProjectAnnotationMode('segmentation').map(AppConstants.exportFormatShortLabel).join(', ')}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Create an empty project and add images later — like Label Studio.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
+              icon: Icon(_showAdvanced ? Icons.expand_less : Icons.expand_more),
+              label: Text(_showAdvanced ? 'Hide optional folders' : 'Optional: set folders now'),
+            ),
+            if (_showAdvanced) ...[
+              const SizedBox(height: 4),
+              TextField(
+                controller: _imagesController,
+                decoration: InputDecoration(
+                  labelText: 'Images folder (optional)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.folder_open),
+                    onPressed: _pickImages,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _exportController,
+                decoration: InputDecoration(
+                  labelText: 'Export folder (optional)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.folder_open),
+                    onPressed: _pickExport,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+            Text(
+              'annotations.json is kept privately under user_data/projects. '
+              'Only labels and masks are written to the export folder.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _creating ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _creating ? null : _submit,
+          child: _creating
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Create'),
+        ),
+      ],
+    );
+  }
+}
+
+class ProjectCard extends StatelessWidget {
+  const ProjectCard({
+    super.key,
+    required this.project,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final AutolabelProject project;
+  final VoidCallback onOpen;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = project.coverPath;
+    final subtitle = project.hasImagesDir
+        ? '${project.imageCount} images${project.hasLabels ? ' · labeled' : ''}'
+        : 'No images yet';
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ProjectCoverImage(
+                path: cover,
+                coverRevision: project.coverRevision,
+                placeholder: Container(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: Icon(
+                    project.hasImagesDir
+                        ? Icons.image_outlined
+                        : Icons.folder_open_outlined,
+                    size: 48,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    project.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Text(
+                    project.isSegmentation ? 'Segmentation project' : 'Detection project',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                  ),
+                  if (project.exportDir.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      project.exportDir,
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Project settings',
+                    onPressed: () => showProjectSettingsDialog(context, project),
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete project',
+                    onPressed: onDelete,
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

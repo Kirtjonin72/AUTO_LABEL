@@ -1,0 +1,166 @@
+import 'package:autolabel/core/editor_theme.dart';
+import 'package:autolabel/models/app_workspace.dart';
+import 'package:flutter/material.dart';
+
+class EditorToolRail extends StatelessWidget {
+  const EditorToolRail({
+    super.key,
+    required this.mode,
+    required this.activeTool,
+    required this.onSelectSam,
+    required this.onSelectBrush,
+    required this.onSelectDrawBox,
+    required this.onSelectEraser,
+  });
+
+  final EditorAnnotationMode mode;
+  final EditorInteractionTool activeTool;
+  final VoidCallback onSelectSam;
+  final VoidCallback onSelectBrush;
+  final VoidCallback onSelectDrawBox;
+  final VoidCallback onSelectEraser;
+
+  static const _eraserAsset = 'assets/icons/eraser.png';
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Tools',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: EditorTheme.muted,
+              ),
+        ),
+        const SizedBox(height: 8),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: EditorTheme.panelBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: EditorTheme.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: mode == EditorAnnotationMode.segmentation
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: _ToolIconTile(
+                          icon: Icons.ads_click_rounded,
+                          label: 'SAM',
+                          active: activeTool == EditorInteractionTool.sam,
+                          activeColor: EditorTheme.accent,
+                          onTap: onSelectSam,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _ToolIconTile(
+                          icon: Icons.brush_rounded,
+                          label: 'Brush',
+                          active: activeTool == EditorInteractionTool.brush,
+                          activeColor: EditorTheme.accent,
+                          onTap: onSelectBrush,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(child: _eraserTile()),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: _ToolIconTile(
+                          icon: Icons.crop_square_rounded,
+                          label: 'Box',
+                          active: activeTool == EditorInteractionTool.drawBox,
+                          activeColor: EditorTheme.accent,
+                          onTap: onSelectDrawBox,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(child: _eraserTile()),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _eraserTile() {
+    return _ToolIconTile(
+      asset: _eraserAsset,
+      label: 'Eraser',
+      active: activeTool == EditorInteractionTool.eraser,
+      activeColor: EditorTheme.eraserAccent,
+      onTap: onSelectEraser,
+    );
+  }
+}
+
+class _ToolIconTile extends StatelessWidget {
+  const _ToolIconTile({
+    this.icon,
+    this.asset,
+    required this.label,
+    required this.onTap,
+    required this.active,
+    required this.activeColor,
+  }) : assert(icon != null || asset != null);
+
+  final IconData? icon;
+  final String? asset;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final Color activeColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = active ? activeColor.withValues(alpha: 0.16) : Colors.transparent;
+    final border = active ? activeColor : EditorTheme.border;
+    final fg = active ? activeColor : EditorTheme.muted;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: border, width: active ? 1.5 : 1),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null)
+                Icon(icon, color: fg, size: 22)
+              else
+                Image.asset(
+                  asset!,
+                  width: 22,
+                  height: 22,
+                  color: fg,
+                  colorBlendMode: BlendMode.srcIn,
+                ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 11,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

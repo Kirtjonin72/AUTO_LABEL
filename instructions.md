@@ -1,193 +1,391 @@
 
 ## Project: High-Performance Local Auto-Labeling Desktop App (Flutter + Python)
-## Approach: 100% GREENFIELD DEVELOPMENT (Building completely from scratch)
 
-You are an expert Systems Architect and Senior Full-Stack Developer. We are building a brand-new, ultra-efficient local desktop application for automatic image labeling and dataset generation using Flutter for the UI and Python (FastAPI/WebSockets) for the AI backend.
+AUTOLABEL is a local desktop app for automatic image labeling and dataset generation. **Flutter** provides the UI; **Python** (FastAPI + WebSockets on `127.0.0.1:8765`) runs AI pipelines, the mining agent, and the annotation backend.
 
-Do NOT attempt to refactor or modify the legacy code files in the directory. Instead, treat the legacy files strictly as a **read-only reference library** to copy proven math formulas and algorithms when instructed. We are creating a completely clean, modern codebase from scratch.
+Legacy files in the repo (`video_to_coco.py`, `coco_to_yolo.py`, etc.) are **read-only references** for proven math and export formats. The active product is the Flutter + Python codebase described below.
 
-### 🚨 CRITICAL CODE QUALITY & EXECUTION RULES (READ THIS FIRST)
-1. **Modular & Legible Code:** Write highly structured, decoupled code. Use clear variable names and follow standard design patterns (SOLID principles). Avoid monolithic files; split logic into dedicated modules and services.
-2. **Zero Bloat / No Fluff:** Do NOT write unnecessary boilerplate, repetitive comments, or "just-in-case" code. Keep functions focused on a single responsibility. Write code that is production-ready, clean, and concise.
-3. **The 90% Confidence Rule (Stop & Ask):** If you are not at least 90% sure about an architectural decision, an API implementation, a specific model integration parameter, or a potential edge case, **STOP GENERATING IMMEDIATELY**. Present your doubt clearly to the user, explain the tradeoffs, and ask for clarification before writing any code.
+### CRITICAL CODE QUALITY & EXECUTION RULES
+1. **Modular & legible code:** Decoupled modules and services; single-responsibility functions; avoid monoliths.
+2. **Zero bloat:** No unnecessary boilerplate, repetitive comments, or speculative code.
+3. **The 90% confidence rule:** If unsure about architecture, API shape, model integration, or edge cases — stop and ask before coding.
 
 ---
 
-### TECH STACK & AI MODELS COOPERATION
-The local AI compute architecture relies on complementary open-source vision foundation models deployed in local VRAM using FP16 (Half-Precision) quantization to optimize resources:
+### TECH STACK & AI MODELS
 
-1. **Microsoft Florence-2 (Base or Large):** Acts as the "Brain". Used for zero-shot text understanding, image filtering (via Visual Question Answering / Captioning), open-vocabulary detection, and bounding box generation (via Phrase Grounding).
+Local AI runs in VRAM with **FP16** where supported:
 
-2. **Meta SAM 2.1 or SAM 3.1 (user-selectable):** Acts as the "Geometric Surgeon" for segmentation. The backend routes to the correct model based on `engine_config.segmentation_model`.
+| Role | Model | Usage |
+|------|-------|--------|
+| Detection / filtering | **Microsoft Florence-2 (base)** | Bounding boxes, phrase grounding; fixed as `florence-2-base` (no UI dropdown) |
+| Segmentation (Create) | **SAM 2.1** or **SAM 3.1** | Pipeline / agent labeling |
+| Segmentation (Editor click) | **SAM 2.1 only** | Point prompts in editor sidebar |
+| Retrieval validation | **CLIP** (`openai/clip-vit-base-patch32` default) | Scores downloaded candidates against search prompt |
 
 | Model | Checkpoints | Pipeline prompting | Editor (click) |
 |-------|-------------|-------------------|----------------|
-| **SAM 2.1** Tiny / Small / Base+ / Large | Auto-download from Meta public URLs on first use | Florence-2 boxes → SAM masks; semantic/panoptic via auto-masks + Florence classification | Point prompts |
-| **SAM 3.1** | Bundled `checkpoints/sam3.1_multiplex.pt` (developer build with `HF_TOKEN`) | Direct **text prompts** for instance, semantic, and panoptic | Point prompts |
-| **None** | — | Detection only (Florence-2 boxes, no masks) | — |
+| **SAM 2.1** Tiny / Small / Base+ / Large | Auto-download from Meta URLs on first use | Florence-2 boxes → SAM masks; semantic/panoptic via auto-masks + Florence | Point prompts |
+| **SAM 3.1** | Bundled `checkpoints/sam3.1_multiplex.pt` (developer build with `HF_TOKEN`) | Direct **text prompts** for instance, semantic, and panoptic | **Not available** — Create/pipeline only |
+| **None** | — | Detection only (Florence-2 boxes) | — |
 
-**Default recommendation:** `sam2-small` — works out of the box without Hugging Face access or a bundled SAM 3 checkpoint.
+**Default recommendation:** `sam2-small` — works out of the box without Hugging Face or a bundled SAM 3 checkpoint.
 
 **SAM 3.1 build note:** End users do not need `HF_TOKEN`. Only the developer uses it once to download and bundle `sam3.1_multiplex.pt` via `backend/download_sam3_checkpoint.py` or `setup_env.ps1`.
+
+**Dynamic lazy loading:** Models occupy 0 MB VRAM until requested. Changing engine config offloads the previous model (`del model`, `torch.cuda.empty_cache()`) before loading the next.
 
 ---
 
 ### MODEL LICENSES & THIRD-PARTY NOTICES
-AUTOLABEL ships attribution and license text for bundled models. Users can read them in the app under **Tools → Legal & notices → Licenses & third-party notices**.
+
+Read in app: **Tools → Legal & notices → Licenses & third-party notices**.
 
 | Component | License | Notes |
 |-----------|---------|-------|
-| **SAM 3.1** weights | [SAM License](licenses/SAM-LICENSE.txt) | Include license copy when redistributing bundled weights; no military/warfare use |
-| **SAM 2.1** code & weights | Apache 2.0 | Checkpoints may be downloaded at runtime or bundled by the distributor |
-| **Florence-2** | Per model card on Hugging Face | Used for detection and filtering |
+| **SAM 3.1** weights | [SAM License](licenses/SAM-LICENSE.txt) | Include when redistributing bundled weights; no military use |
+| **SAM 2.1** | Apache 2.0 | Checkpoints may download at runtime |
+| **Florence-2** | Per Hugging Face model card | Detection and pipeline filtering |
+| **CLIP** | Per Hugging Face model card | Retrieval semantic scoring |
 
-Full notices: [`licenses/THIRD_PARTY_NOTICES.md`](licenses/THIRD_PARTY_NOTICES.md). This is for transparency and attribution, not legal advice.
-
----
-
-### DEVELOPMENT PLAN & IMPLEMENTATION PHASES (FROM SCRATCH)
-
-#### PHASE 1: BRAND-NEW PYTHON BACKEND & DYNAMIC AI FACTORY
-1. Initialize a completely new Python directory structure with a lightweight FastAPI and WebSocket server (`127.0.0.1`).
-2. Build a modular `AIEngineFactory` class to orchestrate models:
-   - Implement **Dynamic Lazy Loading**: Models must occupy 0 MB of VRAM until explicitly requested by a WebSocket command.
-   - When a user changes configurations via the UI, the factory must safely offload the old model from VRAM (`del model`, `torch.cuda.empty_cache()`) before loading the requested one to prevent memory crashes.
-
-#### PHASE 2: FLEXIBLE AUTO-LABELING PIPELINES & REUSE LOGIC
-Create a clean execution service that ingests local file paths and routing parameters based on a dynamic `engine_config` payload received via WebSocket:
-- **Object Detection Only:** Runs Florence-2 and saves normalized bounding boxes directly into a fresh COCO JSON / YOLO format structure.
-- **Instance Segmentation:** With **SAM 3.1**, segments directly from text prompts. With **SAM 2.1**, feeds Florence-2 bounding boxes as `box prompts` into SAM and converts masks into polygon vectors via OpenCV contours (`cv2.findContours`).
-- **Semantic Segmentation:** With **SAM 3.1**, text prompts per class. With **SAM 2.1**, automatic grid masks classified by Florence-2.
-- **Panoptic Segmentation:** Two prompt fields — **things** (countable instances) and **stuff** (background regions). SAM 3.1 uses text; SAM 2.1 uses Florence + auto-masks with a pixel conflict matrix where instances overwrite semantic backgrounds.
-- **Label folder (in-place):** When `folder_path` equals `output_dir`, images are not copied or renamed; `annotations.json` and `labels/` are written alongside the existing images.
-*Note: Refer to the legacy `video_to_coco.py` and `coco_to_yolo.py` files only to replicate the frame extraction loops and export formats, but write the new logic in clean, async Python.*
-
-#### PHASE 3: THE GLOBAL INTERNET MINING AGENT & GUARDRAIL FILTER (OPEN-WEB PIPELINE)
-Build a brand-new, fully asynchronous `agent_service.py` component:
-1. **Global Image Search Scraper:** The agent must utilize a lightweight internet search module (like `duckduckgo_search` or a dedicated Bing Image Search client). It must accept the user's raw text prompt and the mandatory target image count `N`.
-2. **Asynchronous Stream Downloader:** Based on the extracted web URLs, the backend must launch an asynchronous pooling mechanism to download image files directly into a local temporary cache directory, handling broken links and timeouts gracefully.
-3. **Strict Guardrail Filtering (Microsoft Florence-2):** Because the open web introduces massive visual noise (logos, unrelated graphics, corrupt files), every single downloaded image must be immediately evaluated by a local **Florence-2** instance (using VQA or Captioning tasks) to verify the target object's presence.
-4. **The Strict N-Counter Target:** A local project counter increments only when Florence-2 marks an asset as "verified". The downloader loop must kill all active scraping threads and terminate **the exact microsecond the verified counter equals N**. All unverified cache images must be instantly deleted from local storage.
-5. **Hands-Free AI Handover:** Once exactly N clean images are cached, the agent pushes the batch into the configured segmentation pipeline (SAM 2.1 or SAM 3.1) to compute the requested masks (Instance, Semantic, or Panoptic).
-
-#### PHASE 4: FLUTTER DESKTOP FOUNDATION & PROCESS MANAGEMENT
-1. Initialize a clean, modular Flutter Desktop project using native state management (Provider or BLoC).
-2. Build a native OS process manager in Dart: When Flutter boots, it must execute the new Python backend as a hidden background sidecar process and safely terminate it upon application closure.
-3. **Four independent workspaces** (NavigationRail): the app is split into separate sections that do not depend on each other:
-   - **Projects:** Create and open labeled datasets. Start with **just a project name** (empty project, like Label Studio) or optionally set folders upfront. Each project stores `annotations.json` privately under `user_data/projects/{id}/`. Add an **images folder** later from the editor; exports go to your chosen folder or a default private `exports/` subfolder.
-   - **Create Dataset:** Engine config (Florence-2 + SAM 2.1 / SAM 3.1), optional mining agent (download only or download + label), target `N`, output folder, and run progress. When the agent finishes, optionally open the result in the Editor.
-   - **Editor:** Labeling workspace. Open a **project** from Projects, or use **Open folder** for legacy single-folder mode. The backend loads images from `images/` (or folder root) and labels from the private project store and/or `labels/*.txt` in the export folder. Images without labels can be annotated manually with **SAM point prompts** (click object → mask), brush, or eraser. Use **Update exported labels** to sync training exports to the export folder without writing `annotations.json` there.
-   - **Tools:** Utilities (COCO ↔ YOLO, merge/split, batch rename — incremental) and **Licenses & third-party notices**.
-4. **UI Engine Configurators (Create Dataset):** Dropdowns for `detection_model`, `segmentation_model` (none / SAM 2.1 variants / SAM 3.1), pipeline mode, prompts (`things_prompt` + `stuff_prompt` for panoptic), `N`, and dataset prompt before running the automated agent or label-folder pipeline.
-
-#### PHASE 5: HARDWARE-ACCELERATED NATIVE CANVAS (EDITING SUITE)
-Build a state-of-the-art interactive labeling editor in Flutter from scratch (replacing the legacy Matplotlib layout entirely):
-1. Create a specialized Flutter view using `CustomPainter` and `GestureDetector`.
-2. **Zero-Lag Overlay:** Render the image textures directly on the GPU, painting AI-predicted bounding boxes or high-vertex polygons using native `Path` drawing.
-3. **Folder-first workflow:** The editor does not require running the agent first. `load_dataset` scans the chosen folder, imports YOLO labels if `annotations.json` is missing, and exposes every image for review.
-4. **Human-in-the-Loop Tweaking (EASY_LABEL parity):** Match the legacy editor interaction model:
-   - **Bbox mode** vs **segmentation mode** (inferred from polygon presence).
-   - Left drag draws boxes; **E** toggles eraser (click to delete label under cursor).
-   - **1–9** hotkeys select active class; **A/D** or arrows navigate with wrap.
-   - **Middle mouse** pan, **wheel** zoom (~1.12×), dark Label Studio theme.
-   - **Ctrl+Z / Ctrl+Y** undo/redo, **M** clears current image labels.
-   - Clean polygon overlay (no vertex handles cluttering SAM masks).
-5. **Empty-label support:** Images with no annotations still appear in the canvas so the user can label them from scratch.
-6. **Coherent annotation modes:** The editor locks to **detection (bbox)** or **segmentation (mask)** based on `annotations.json` metadata and existing labels. Detection datasets only draw/view boxes; segmentation datasets only draw/view polygon masks (brush tool), never mixing shapes.
-7. **Brush & eraser (segmentation):** Brush preview (Flutter `CustomPainter`) and backend mask commit share the same Bresenham + circular stamp algorithm. Each stroke is rasterized, merged with the existing class mask, then re-polygonized. Eraser subtracts from all category masks that intersect the stroke.
-8. **On-demand export:** Edits persist to `annotations.json` immediately; training format folders update only via **Export labels** / **Update exported labels**.
+Full notices: [`licenses/THIRD_PARTY_NOTICES.md`](licenses/THIRD_PARTY_NOTICES.md). Bundled copies also live under `frontend/assets/licenses/` for in-app display.
 
 ---
 
-### TECH STACK DETAILS FOR DATA TRANSMISSION
-Optimize WebSocket communication to minimize latency:
-- **Commands:** Flutter sends local system string paths (preventing raw image byte transfer over sockets). Python reads paths directly using OpenCV.
-- **Coordinates Payload:** Python sends minimal flat JSON point loops: `[x1, y1, x2, y2, ...]` normalized to image dimensions.
-- **Connection model:** One persistent `/ws` channel handles editor RPCs (`load_dataset`, brush, eraser, undo restore, etc.). Long-running **agent** and **pipeline** jobs open a dedicated WebSocket so streaming progress events do not collide with editor replies.
+### ARCHITECTURE OVERVIEW
 
-### DATASET FOLDER LAYOUT (Editor & Agent output)
-
-#### Project mode (recommended)
 ```
-user_data/projects/{project_id}/     # Private app storage (not in export folder)
+Flutter Desktop (Provider state)
+    │
+    ├── BackendProcessManager ── spawns backend/.venv python main.py
+    │                              health: GET /health
+    │                              logs: backend/logs/backend.log
+    │
+    ├── Persistent WebSocket ──── ws://127.0.0.1:8765/ws
+    │       Editor RPCs (serialized, one in-flight)
+    │
+    └── Ephemeral WebSocket ───── same /ws URL, new connection per run
+            run_agent / run_pipeline (streaming progress events)
+```
+
+**Backend version:** FastAPI app `0.4.0` — `/health`, `/`, WebSocket `/ws`.
+
+**Four workspaces** (NavigationRail):
+
+| Workspace | Purpose |
+|-----------|---------|
+| **Projects** | Create/open labeled datasets; private `user_data/projects/{id}/` storage |
+| **Create Dataset** | Download agent and/or label-folder pipeline; engine + export config |
+| **Editor** | Manual labeling, grid explorer, export sync |
+| **Tools** | Legal notices (implemented); COCO↔YOLO / merge / rename (**Coming soon** placeholders) |
+
+**Entry paths to Editor:** open a **project** from Projects, or finish **Create Dataset** (agent/pipeline auto-opens editor when images exist). Backend still supports legacy single-folder `load_dataset` by path; there is **no “Open folder” button** in the current editor UI.
+
+---
+
+### CONFIGURATION (`.env`)
+
+Place `.env` at the repo root. Loaded by `backend/config.py` via `python-dotenv`.
+
+| Variable | Default / example | Purpose |
+|----------|-------------------|---------|
+| `HF_TOKEN` | — | SAM 3.1 bundling; Hugging Face dataset sources |
+| `APP_CONTACT_EMAIL` | — | **Required for Wikimedia** User-Agent contact (real email; `@example.com` blocked → 403) |
+| `WIKIMEDIA_USER_AGENT` | — | Optional full User-Agent override |
+| `MINING_SEARCH_BATCH_SIZE` | `15` | Images per search batch |
+| `MINING_MAX_SEARCH_BATCHES` | `20` | Max search batches per run |
+| `MINING_DOWNLOAD_WORKERS` | `8` | Parallel download workers |
+| `WIKIMEDIA_DOWNLOAD_WORKERS` | `2` | Wikimedia-specific download cap |
+| `MINING_DOWNLOAD_TIMEOUT` | `20` | Per-download timeout (seconds) |
+| `RETRIEVAL_BATCH_MULTIPLIER` | `3` | Candidate batch sizing vs target N |
+| `MINING_LOCAL_DIRS` | — | Comma/semicolon local image roots |
+| `HF_MINING_DATASETS` | — | e.g. `cifar100,food101` |
+| `MINING_ENABLE_FIFTYONE` | `false` | Enable FiftyOne source |
+| `FIFTYONE_DATASET` | `coco-2017` | FiftyOne dataset name |
+| `FIFTYONE_SPLIT` | `validation` | FiftyOne split |
+| `RETRIEVAL_CLIP_ENABLE` | `true` | CLIP filter for mining (agent errors if disabled and CLIP required) |
+| `RETRIEVAL_CLIP_MODEL` | `openai/clip-vit-base-patch32` | CLIP model id |
+| `RETRIEVAL_CLIP_THRESHOLD` | `0.22` | Minimum similarity to accept image |
+| `RETRIEVAL_CLIP_BATCH_SIZE` | `16` | CLIP batch size |
+| `RETRIEVAL_CLIP_DEVICE` | `cuda` | CLIP device |
+| `RETRIEVAL_CLIP_IMAGE_SIZE` | `224` | CLIP input size |
+
+---
+
+### CREATE DATASET WORKSPACE
+
+Two modes (`CreateDatasetMode`), switched via segmented control:
+
+| Mode | Panel | Behavior |
+|------|-------|----------|
+| **Download** | `AgentControlPanel` | Mining agent: search, download, optional auto-label |
+| **Label folder** | `LabelFolderPanel` | Run pipeline on existing local folder in-place |
+
+**Layout:** On wide screens, engine config + export formats split with the action panel. Column order swaps when **Auto labeling** is enabled.
+
+**Active project banner:** When a project is selected, shows context and syncs pipeline mode, folders, and export dir from project metadata.
+
+**Project annotation mode clamp:**
+- Detection projects → pipeline mode locked to **detection**
+- Segmentation projects → **instance / semantic / panoptic** only
+
+**Engine config UI:** Segmentation model + pipeline mode. Detection model is fixed to Florence-2 base in code.
+
+**Auto labeling switch:**
+- **Off:** **Search prompt** field; button **Download images**; engine/export panels hidden (download-only layout)
+- **On:** **Prompt / class name** (or panoptic **things** + **stuff** prompts); button **Download and label**; engine + export panels visible
+
+**Help UI:** Info icon (ⓘ) next to **Auto labeling** (or **Label existing folder** title) expands Wikimedia / panoptic help in an `InfoCallout` — same spacing pattern as export format rows (`LabelWithInfoRow`).
+
+**Retrieval sources:** Multi-select chips, drag-to-reorder, All/None (`RetrievalSourceSelector`). Hidden when only one source is available.
+
+**Stop download:** **Stop** button visible during mining phase only. Cancels retrieval/download; if auto-labeling is on, labeling continues with images already downloaded.
+
+**Post-run:** Agent/pipeline opens **Editor** when images exist. Partial download warnings surface in status if fewer than N images verified.
+
+**Label folder:** Skips already-labeled images in-place; reports skipped count. When `folder_path == output_dir`, images are not copied — annotations written alongside existing files.
+
+---
+
+### MINING AGENT & RETRIEVAL (current implementation)
+
+**Not** DuckDuckGo/Bing scraping. Implemented as **`GlobalMiningAgent`** + **`SmartRetrievalPipeline`**:
+
+1. **Sources** (priority order, configurable via UI + `.env`):
+   - **Wikimedia Commons** (default, always available if contact email valid)
+   - **Hugging Face datasets** (`HF_MINING_DATASETS`)
+   - **Local directories** (`MINING_LOCAL_DIRS`)
+   - **FiftyOne** (`MINING_ENABLE_FIFTYONE`, optional)
+
+2. **Validation:** **CLIP** semantic scoring against the search prompt + degenerate/solid-color rejects (`image_quality.py`). Not Florence VQA on every download.
+
+3. **Download pool:** Async workers with timeouts; numbered filenames via `next_numbered_image_index`.
+
+4. **Target N:** Verified counter increments on CLIP pass. Partial sets are allowed (warning in `agent_result`) unless stop yields zero images.
+
+5. **GPU handover:** CLIP unloaded before SAM/Florence labeling; progress events for model loading and preload.
+
+6. **Project routing:** With active project, mined images go to the project's **linked images folder**; master `annotations.json` stays in `user_data/projects/{id}/`. `sync_manifest_from_disk` runs after mining.
+
+7. **Temp cache:** Retrieval uses `tempfile` + cleanup — not a persistent mined-images purge API.
+
+8. **Stray files:** `purge_stray_annotations` removes stray `annotations.json` from user export/images folders in project mode.
+
+**Panoptic prompts (Create, auto-label on):** separate **Download prompt**, **Things prompt (instances)**, **Stuff prompt (semantic)** when mining + panoptic mode.
+
+---
+
+### PROJECTS WORKSPACE
+
+- **Grid of project cards:** cover thumbnail, image count, labeled badge, detection/segmentation type, export path.
+- **Create project:** name + **Detection (bbox)** or **Segmentation (mask)**; optional images/export folders under “Optional: set folders now”; auto-suggested names.
+- **Project settings:** add/change images & export folders; custom cover or reset to first image (`cover_image_path`, `reset_cover`).
+- **Delete project:** removes `user_data/projects/{id}/` only — **does not** delete user export folder files on disk.
+- **Fast list:** `list_projects` reads `project.json` + cached stats / `dataset_index.db` (avoids full folder scan when index is fresh).
+- **Stats refresh:** returning from Editor to Projects patches card counts from loaded editor state (background refresh).
+
+**Private project storage:**
+```
+user_data/projects/{project_id}/
 ├── project.json
-├── annotations.json                 # Master COCO store — always here
-├── cover.jpg                        # Thumbnail after images are added
-└── exports/                         # Default export folder if none chosen
+├── annotations.json          # Master COCO — always here
+├── dataset_index.db            # SQLite manifest (paginated load, fast stats)
+├── cover.jpg                   # Thumbnail
+└── exports/                    # Default export dir if none chosen
+```
 
-your_images_folder/                  # Linked later via "Add images folder"
+**User-linked folders:**
+```
+your_images_folder/
 ├── 0001.jpg ...
-└── images/ ...                      # Optional subfolder
+└── images/ ...                 # Optional subfolder (backend picks richer layout)
 
-your_export_folder/                  # Optional — override default exports/
+your_export_folder/             # Optional override
 ├── labels/
 └── ...
 ```
 
-Create an **empty project** with only a name, then use **Add images folder** in the Editor (Label Studio-style). `annotations.json` is **not** written to the export folder in project mode.
+Create an **empty project** with only a name, then **Add images folder** from Editor or Project settings (Label Studio-style). `annotations.json` is **not** written to the export folder in project mode.
 
-#### Legacy single-folder mode (Open folder)
+---
+
+### EDITOR WORKSPACE
+
+#### Loading & scale
+- **Paginated dataset:** 500 images per WebSocket page (`datasetPageSize`); lazy page queue for navigation and grid.
+- **Per-image annotations:** lazy fetch via `get_image_annotations`; LRU cache (64 images).
+- **Background annotation load:** opening a project shows the editor immediately; full annotation index loads in background.
+- **Empty project:** `needs_images_dir: true` — UI directs to **Project settings** to link an images folder.
+- **Dataset index reuse:** fresh `dataset_index.db` skips full image rescan on open when fingerprints match.
+
+#### Tools & hotkeys
+| Input | Action |
+|-------|--------|
+| **SAM** (segmentation) | Click point → mask (`sam_point_mask`); SAM 2.x only in editor |
+| **Brush** (segmentation) | Bresenham + circular stamp; radius 1–80; live preview |
+| **Eraser** (segmentation) | Cycles with SAM/brush on **E**; subtracts from intersecting class masks |
+| **Draw box** (detection) | Left drag; **E** toggles draw ↔ click-to-delete box |
+| **1–9** | Select active class |
+| **A / D** or arrows | Previous / next image (wrap) |
+| **Del** | Delete current image (confirm dialog) |
+| **M** | Clear all labels on current image |
+| **Ctrl+Z / Ctrl+Y** | Undo / redo (client stack, max 50; restore via WS mutations) |
+| **Middle mouse** | Pan |
+| **Wheel** | Zoom (~1.12×) |
+
+**Tool rail:** SAM, brush, draw box, eraser (`EditorToolRail`).
+
+**Class management:** add / rename / delete categories (delete removes all annotations for that class and rebuilds indexes).
+
+**Delete image:** optimistic UI — image removed immediately, grid updated, revert on server error. Backend: incremental SQLite index update, compact COCO save, export sidecar cleanup.
+
+**Grid explorer** (`GridExplorerPage`): fullscreen thumbnail grid; sort natural / labeled first / unlabeled first; scroll position persisted; prefetch on scroll; delete from grid; labeled badges; returns selected index to editor.
+
+**SAM preload:** background `preload_sam` on editor open for segmentation projects.
+
+**Export sidebar:** compact `ExportFormatPanel` — **On disk** vs **Available formats** sections; per-format delete-from-disk; **Export labels** / **Update labels** button.
+
+**Annotation modes:** locked to **bbox** or **segmentation** from project/`annotations.json` metadata — no mixing shapes.
+
+---
+
+### EXPORT SYSTEM
+
+**Master store:** `annotations.json` (compact JSON, no indent) — debounced saves (~2s) via `AnnotationStore`.
+
+**On-demand sync:** Training folders update only via **Export labels** / **Update labels** (`sync_exports`), not on every stroke.
+
+| Context | Available formats | Default |
+|---------|-------------------|---------|
+| Pipeline detection | YOLO TXT, Pascal VOC | YOLO |
+| Pipeline semantic | Semantic PNG, RLE JSON | Semantic PNG |
+| Pipeline instance | YOLO seg TXT, binary masks, RLE JSON | YOLO |
+| Pipeline panoptic | Panoptic COCO | Panoptic COCO |
+| Editor bbox | YOLO TXT, Pascal VOC | — |
+| Editor segmentation | YOLO, binary masks, RLE, **semantic PNG** | — |
+
+**Export labels button states:** `Export labels` | `Update labels` | `No labels to export` | `Select export format(s)`.
+
+**`remove_export_format`:** deletes on-disk artifacts for one format; master annotations untouched.
+
+**Image delete:** removes per-image YOLO/VOC/mask sidecars via `remove_export_artifacts_for_image`.
+
+#### Legacy single-folder layout (backend-supported)
 ```
 dataset_folder/
 ├── images/0001.jpg ...
-├── annotations.json         # Master COCO store (same folder)
-├── labels/                  # Optional — YOLO TXT (if selected)
-├── voc/                     # Optional — Pascal VOC XML (detection)
-├── semantic_masks/          # Optional — indexed PNG class maps (semantic)
-├── annotations_rle.json     # Optional — RLE-encoded masks (semantic/instance)
-├── instance_masks/          # Optional — one binary PNG per instance
-└── panoptic/                # Optional — COCO panoptic PNG + panoptic.json
+├── annotations.json
+├── labels/                  # YOLO (if selected)
+├── voc/                     # Pascal VOC
+├── semantic_masks/          # Indexed PNG + *_preview.png
+├── annotations_rle.json
+├── instance_masks/          # Binary PNGs per instance
+└── panoptic/                # panoptic PNG + panoptic.json
 ```
 
-**Export format selection:** In **Create → Label export formats**, pick one or more training formats per pipeline mode. `annotations.json` is always written; other folders are generated only for checked formats.
+---
 
-**Interactive edits vs export:** Drawing boxes, brush strokes, SAM clicks, and eraser actions save only to the master `annotations.json` (fast). Training files (`labels/`, VOC, masks, etc.) are written when you click **Export labels** or **Update exported labels** in the Editor — not on every stroke.
+### WEBSOCKET API REFERENCE
 
-| Pipeline mode | Available exports | Default |
-|---------------|-------------------|---------|
-| Detection | YOLO TXT, Pascal VOC | YOLO |
-| Semantic | Indexed PNG, RLE JSON | Indexed PNG |
-| Instance | YOLO seg TXT, binary masks, RLE JSON | YOLO |
-| Panoptic | COCO Panoptic (PNG + JSON) | COCO Panoptic |
+**Persistent editor socket** (Flutter serializes requests — one in-flight RPC):
 
-The Editor accepts any folder that contains images (in `images/` or at root). Labels are optional; missing labels mean manual annotation mode.
+| Command | Purpose |
+|---------|---------|
+| `ping` | Health check |
+| `update_engine_config` | VRAM model config |
+| `list_retrieval_sources` | Source metadata for UI |
+| `stop_agent` | Cancel mining download phase |
+| `list_projects` | List all projects |
+| `create_project` | Create project (name, mode, optional folders) |
+| `update_project` | Update folders, cover, metadata |
+| `delete_project` | Delete private project storage |
+| `load_dataset` | Paginated manifest (`offset`, `limit`; page size 500) |
+| `get_image_annotations` | Lazy per-image annotations |
+| `create_annotation` / `update_annotation` / `delete_annotation` | Box/mask edits |
+| `create_brush_mask` / `erase_brush_mask` | Brush / eraser |
+| `add_category` / `rename_category` / `delete_category` | Class CRUD |
+| `clear_image_annotations` | Clear one image |
+| `delete_dataset_image` | Delete image file + COCO entry + export sidecars |
+| `sync_exports` | Write training format folders |
+| `remove_export_format` | Delete one format's on-disk export |
+| `sam_point_mask` | Editor SAM click |
+| `preload_sam` | Background SAM warm-up |
 
-### IMPLEMENTATION STATUS (current build)
+**Ephemeral streaming sockets** (new connection per job):
 
-What is implemented today beyond the phase plan above:
+| Command | Events | Timeout |
+|---------|--------|---------|
+| `run_agent` | `agent_progress`, `agent_result`, `error` | ~45 min |
+| `run_pipeline` | `pipeline_progress`, `pipeline_result`, `error` | ~2 hr |
 
-#### Projects workspace
-- Create a project with **name only** or with optional images/export folders upfront.
-- Choose **Detection (bbox)** or **Segmentation (mask)** at creation; this sets the editor tool mode.
-- Master store: `user_data/projects/{id}/annotations.json` — never copied to the export folder.
-- Default export folder: `user_data/projects/{id}/exports/` unless overridden.
-- **Add images folder** from the Editor when the project was created empty (Label Studio-style).
-- Cover thumbnail generated when images are linked.
-- Stray `annotations.json` files in user image/export folders are migrated or purged automatically.
+**Payload conventions:** Flutter sends **local file path strings**; Python reads with OpenCV. Segmentation coordinates: flat JSON `[x1, y1, x2, y2, …]` normalized or pixel per handler.
 
-#### Editor
-- Open a **project** from Projects, or **Open folder** for legacy single-folder mode.
-- Segmentation tools: **SAM point click**, **brush** (Bresenham + round stamps), **eraser brush** (raster subtract per category).
-- Brush strokes merge into one mask per class; multiple strokes accumulate correctly.
-- Detection tools: drag bbox, **E** eraser (click to delete box under cursor).
-- **Export labels** / **Update exported labels** button toggles label based on whether exports already exist.
-- Undo/redo, class hotkeys (1–9), A/D navigation, zoom/pan, clear image (**M**).
-- Empty-project and loading/error states (no infinite spinner when dataset fails to load).
+---
 
-#### Backend performance & reliability
-- **Persistent WebSocket** for editor RPCs (one connection, not one per stroke).
-- **`_save_edits`**: interactive mutations write `annotations.json` only; no full export on every action.
-- **`sync_exports`**: on-demand export to YOLO, VOC, semantic PNG, RLE, binary masks, or panoptic COCO.
-- **Brush rasterization fix:** `_rasterize_segmentation` uses `cv2.fillPoly` + `bitwise_or` so polygon winding does not break mask merge or eraser intersection.
+### BACKEND SERVICES & PERFORMANCE
 
-#### Create Dataset workspace
-- Active project banner when a project is selected; pipeline/agent output can target that project.
-- Pipeline and agent support `project_id` routing to private project storage.
+| Component | Role |
+|-----------|------|
+| `AnnotationService` | COCO load/save, brush/bbox/SAM, delete, export sync; session caches |
+| `DatasetIndex` | SQLite manifest — paginated load, labeled counts, incremental delete |
+| `ProjectService` | CRUD, fast list, cover generation, cached stats |
+| `AgentService` | Mining agent, stop flag, CLIP + retrieval pipeline |
+| `PipelineService` | Batch labeling (detection/instance/semantic/panoptic) |
+| `AIEngineFactory` | Lazy model load/offload |
+| `AnnotationStore` | Debounced compact COCO persistence |
+| `run_in_ai_thread` | SAM/CLIP/pipeline off UI thread |
 
-#### Restart after backend changes
-Interactive edits and brush fixes require a **backend restart** (close and reopen the app, or restart `python main.py`). Flutter hot reload alone does not reload Python code.
+**Interactive edits:** `_save_edits` writes `annotations.json` only — no full export on every action.
 
-### BACKEND SETUP (Windows)
+**Pipeline batch save:** incremental COCO flush every 100 images during long runs.
+
+**Brush rasterization:** `cv2.fillPoly` + `bitwise_or` so polygon winding does not break mask merge or eraser intersection.
+
+---
+
+### PIPELINE MODES (Create / agent)
+
+| Mode | SAM 2.1 | SAM 3.1 |
+|------|---------|---------|
+| **Detection** | Florence-2 boxes → COCO | Same |
+| **Instance** | Florence boxes → SAM masks | Text prompts → masks |
+| **Semantic** | Auto-masks + Florence classify | Text prompts per class |
+| **Panoptic** | Things + stuff prompts via Florence + conflict matrix | Text prompts for things + stuff |
+
+**Video / frame extraction:** `PipelineRequest` supports `video_path` + `frame_stride` in backend — **no UI** yet.
+
+---
+
+### DEVELOPMENT PLAN (original phases — historical)
+
+The app was built greenfield in phases:
+
+1. **Phase 1:** Python backend + WebSocket + AIEngineFactory lazy loading
+2. **Phase 2:** Pipelines (detection, instance, semantic, panoptic) + COCO/YOLO export
+3. **Phase 3:** Internet mining agent — **evolved into CLIP + multi-source retrieval** (see above)
+4. **Phase 4:** Flutter workspaces, process manager, Create Dataset UI
+5. **Phase 5:** GPU canvas editor (CustomPainter), brush/SAM/bbox, undo, grid explorer
+
+*Legacy note:* Phase 3 originally described DuckDuckGo scraping + Florence guardrails — replaced by Wikimedia/HF/local/FiftyOne + CLIP validation.
+
+---
+
+### FRONTEND MODULE MAP (key widgets)
+
+| Area | Files |
+|------|-------|
+| State | `app_state_provider.dart`, `websocket_service.dart`, `backend_process_manager.dart` |
+| Create | `create_dataset_workspace.dart`, `agent_control_panel.dart`, `label_folder_panel.dart`, `engine_config_panel.dart`, `export_format_panel.dart`, `retrieval_source_selector.dart` |
+| Projects | `projects_workspace.dart`, `create_project_dialog.dart`, `project_settings_dialog.dart` |
+| Editor | `easy_label_editor.dart`, `grid_explorer_page.dart`, `label_canvas.dart`, annotation painters |
+| Shared UI | `label_with_info_row.dart`, `prompt_field.dart`, `pipeline_prompt_fields.dart`, `info_callout.dart`, `export_labels_button.dart` |
+| Tools | `tools_workspace.dart`, `licenses_screen.dart` |
+
+---
+
+### BACKEND SETUP & DEV WORKFLOW (Windows)
+
+**Backend:**
 ```powershell
 cd backend
 powershell -ExecutionPolicy Bypass -File setup_env.ps1
@@ -195,5 +393,45 @@ powershell -ExecutionPolicy Bypass -File setup_env.ps1
 python main.py
 ```
 
-- **SAM 2.1:** checkpoints download automatically to `checkpoints/` on first use.
-- **SAM 3.1 (optional bundle):** set `HF_TOKEN` in `.env` and run `setup_env.ps1` or `python backend/download_sam3_checkpoint.py` before shipping the installer.
+**Frontend (recommended):**
+```powershell
+cd frontend
+powershell -ExecutionPolicy Bypass -File run_windows.ps1
+```
+`run_windows.ps1` kills stale `autolabel` / port 8765 listeners, then `flutter run -d windows`.
+
+**Other scripts:** `frontend/install_flutter.ps1`, `frontend/flutter.ps1`, `frontend/enable_developer_mode.ps1`.
+
+**Checkpoints:**
+- **SAM 2.1:** auto-download to `checkpoints/` on first use
+- **SAM 3.1:** developer bundles `checkpoints/sam3.1_multiplex.pt` with `HF_TOKEN`
+
+**After Python changes:** restart backend (close/reopen app, or restart `python main.py`). Flutter **hot reload does not** reload Python. Use hot **restart** (`R`) after Dart structural changes.
+
+**Logs:** `backend/logs/backend.log`, `backend/logs/crash.log`
+
+---
+
+### KNOWN LIMITATIONS & ROADMAP
+
+| Item | Status |
+|------|--------|
+| Tools: COCO↔YOLO, merge/split, batch rename | UI placeholders only |
+| Editor “Open folder” | Removed from UI; project-centric workflow |
+| `detection_model` dropdown | Not exposed (fixed Florence-2 base) |
+| SAM 3.1 in editor point-click | Create/pipeline only |
+| Video → frames UI | Backend only |
+| Automated test suite | No Flutter tests; no pytest suite in requirements |
+| Legacy `video_to_coco.py` / `coco_to_yolo.py` | Not in repo; logic lives in `backend/export/` and pipelines |
+
+---
+
+### QUICK REFERENCE: WHAT TO RESTART WHEN
+
+| Change | Action |
+|--------|--------|
+| Python backend code | Restart backend / reopen app |
+| `.env` variables | Restart backend |
+| Dart UI logic | Hot reload or hot restart |
+| New Flutter assets / pubspec | Hot restart or full restart |
+| SAM checkpoint added | Restart backend |

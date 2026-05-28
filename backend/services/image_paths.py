@@ -25,19 +25,3 @@ def resolve_images_dir(root: Path | None) -> Path:
     if len(nested_files) > len(root_files):
         return nested
     return root
-
-
-def purge_mined_images(root: Path | None) -> None:
-    """Remove mined image files from both flat and nested layouts."""
-    if root is None:
-        return
-
-    from backend.utils.purge import purge_directory
-
-    resolved = resolve_images_dir(root)
-    purge_directory(resolved)
-    nested = Path(root) / "images"
-    if nested.is_dir() and nested.resolve() != resolved.resolve():
-        purge_directory(nested)
-    if resolved.resolve() != Path(root).resolve():
-        purge_directory(Path(root))
