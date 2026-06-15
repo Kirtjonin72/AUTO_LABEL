@@ -1,0 +1,372 @@
+# AUTOLABEL
+
+Local desktop app to **download images**, **label them with AI** (Florence-2, SAM 2.1 / SAM 3.1, CLIP), and **export datasets** in training formats (YOLO, VOC, masks, RLE, panoptic).
+
+- **Frontend:** Flutter (Windows / Linux / macOS) — UI, editor, project management
+- **Backend:** Python (FastAPI + WebSockets at `127.0.0.1:8765`) — models, pipelines, download agent, COCO persistence
+
+Product docs, `.env` configuration, and detailed WebSocket API: [`instructions.md`](instructions.md).
+
+---
+
+## Quick start (Windows)
+
+### 1. Backend
+
+```powershell
+cd backend
+powershell -ExecutionPolicy Bypass -File setup_env.ps1
+. .\.venv\Scripts\Activate.ps1
+python main.py
+```
+
+Create `.env` at the repo root with at least `APP_CONTACT_EMAIL` (a real email for the Wikimedia API).
+
+### 2. Frontend
+
+```powershell
+cd frontend
+powershell -ExecutionPolicy Bypass -File run_windows.ps1
+```
+
+The script kills stale processes on port 8765 and runs `flutter run -d windows`. Flutter starts the backend automatically via `BackendProcessManager` if it is not already running.
+
+**After Python changes:** restart the backend (close the app or run `python main.py`). Flutter hot reload does not reload Python.
+
+---
+
+## Repository structure
+
+```
+AUTOLABEL/
+├── .env                      # Config (Wikimedia, CLIP, HF, FiftyOne…)
+├── instructions.md           # Architecture, .env, WebSocket, user flows
+├── licenses/                 # Legal text (also copied to frontend/assets/licenses/)
+├── checkpoints/              # SAM weights (gitignored; sam3.1_multiplex.pt optional)
+├── user_data/                # Private projects (gitignored)
+│   └── projects/{id}/
+│       ├── project.json
+│       ├── annotations.json
+│       ├── dataset_index.db
+│       └── exports/
+├── backend/                  # Python server + AI
+└── frontend/                 # Flutter app
+    ├── lib/                  # Main Dart code
+    ├── assets/               # Icons, bundled licenses
+    └── run_windows.ps1       # Windows dev launcher
+```
+
+---
+
+## How frontend and backend connect
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Flutter (Provider)                                         │
+│  AppStateProvider ──► WebSocketService (serialized RPC)     │
+│       │                                                     │
+│       └──► BackendProcessManager                            │
+│              spawns backend/.venv/Scripts/python main.py    │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ ws://127.0.0.1:8765/ws
+                           │ GET  /health
+┌──────────────────────────▼──────────────────────────────────┐
+│  FastAPI (backend/server/app.py)                            │
+│  dispatch_command ──► ServiceContainer                      │
+│       ├── ProjectService                                    │
+│       ├── AnnotationService                                 │
+│       ├── PipelineService ──► AIEngineFactory               │
+│       └── GlobalMiningAgent ──► SmartRetrievalPipeline      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+- **Persistent socket:** editor commands (`load_dataset`, brush, SAM, projects…). One in-flight request at a time.
+- **Ephemeral sockets:** each `run_agent` or `run_pipeline` opens a new connection for streaming progress events.
+
+---
+
+## Frontend (`frontend/lib/`)
+
+### Entry point
+
+| File | Role |
+|------|------|
+| `main.dart` | `runApp(AutolabelApp)` |
+| `app.dart` | `MaterialApp`, dark theme, creates and disposes `AppStateProvider` |
+| `ui/screens/home_screen.dart` | `NavigationRail` with 4 workspaces; calls `bootstrap()` on startup |
+
+### `core/` — global constants and utilities
+
+| File | Role |
+|------|------|
+| `constants.dart` | WS URL, SAM models, pipeline modes, export formats, `datasetPageSize` (500) |
+| `editor_theme.dart` | Colors, typography, Label Studio–style `ThemeData` |
+| `project_paths.dart` | Locates repo root, Python venv, `main.py`, backend log |
+
+### `models/` — immutable data types
+
+JSON ↔ Dart models for projects, annotations, agent progress, retrieval sources, etc.
+
+| File | Contents |
+|------|----------|
+| `autolabel_project.dart` | Project: id, folders, bbox/segmentation mode |
+| `label_annotation.dart` | COCO box or polygon on the client |
+| `dataset_image.dart` | Manifest entry (name, labeled, index) |
+| `engine_config.dart` | Segmentation model, device, dtype |
+| `agent_progress.dart` | Mining / labeling / error phases |
+| `app_workspace.dart` | Enum: Projects, Create, Editor, Tools |
+
+### `providers/` — global state
+
+| File | Role |
+|------|------|
+| `app_state_provider.dart` | **App hub** (~2900 lines): active workspace, project, editor, agent, export, undo/redo, grid, dataset page queue, optimistic delete, etc. |
+
+Main `AppStateProvider` responsibilities:
+
+- Bootstrap: backend health, project list, WS reconnect
+- Project CRUD and editor open
+- Lazy dataset pagination + annotation cache (LRU 64)
+- Editor tools: SAM click, brush, eraser, bbox, categories
+- Create Dataset: agent, label-folder pipeline, stop download
+- On-demand export sync
+
+### `services/` — I/O and processes
+
+| File | Role |
+|------|------|
+| `websocket_service.dart` | WS client: sends `{command, payload}`, parses responses, agent/pipeline streams |
+| `backend_process_manager.dart` | Start/stop Python, poll `/health`, write log, free port 8765 |
+| `folder_picker_service.dart` | Native folder picker dialogs |
+
+### `ui/workspaces/` — main screens
+
+| File | Workspace |
+|------|-----------|
+| `projects_workspace.dart` | Project grid, create/open/delete |
+| `create_dataset_workspace.dart` | Download / Label folder modes; responsive layout |
+| `editor_workspace.dart` | Labeling editor container |
+| `tools_workspace.dart` | Licenses (live) + “Coming soon” utilities |
+
+### `ui/editor/` — image editor
+
+| File | Role |
+|------|------|
+| `easy_label_editor.dart` | Main layout: sidebar, canvas, bottom bar, keyboard shortcuts |
+| `label_canvas.dart` | Image + overlays; zoom/pan/draw gestures |
+| `grid_explorer_page.dart` | Fullscreen grid, sorting, prefetch, delete |
+| `editor_tool_rail.dart` | SAM / brush / bbox / eraser |
+| `confirm_delete_image.dart` | Confirm delete image dialog |
+| `delete_image_button.dart` | Reusable delete button |
+
+### `ui/painters/` — GPU rendering
+
+| File | Role |
+|------|------|
+| `annotation_overlay_painter.dart` | Draws boxes and polygons |
+| `annotation_path_cache.dart` | `Path` cache for large polygons |
+| `brush_stroke_painter.dart` | Brush preview |
+
+### `ui/widgets/` — reusable components
+
+| Widget | Use |
+|--------|-----|
+| `agent_control_panel.dart` | Agent: auto-labeling, prompt, sources, N, output folder, Stop |
+| `label_folder_panel.dart` | Label an existing folder |
+| `engine_config_panel.dart` | SAM model + pipeline mode |
+| `export_format_panel.dart` | Format checkboxes + expandable help |
+| `export_labels_button.dart` | Export labels / Update labels |
+| `retrieval_source_selector.dart` | Mining source chips, reorder |
+| `pipeline_prompt_fields.dart` | Prompt fields per pipeline |
+| `label_with_info_row.dart` | Label row + ⓘ (YOLO TXT pattern) |
+| `prompt_field.dart` | TextField with floating label |
+| `progress_panel.dart` | Agent/pipeline progress bar |
+| `create_project_dialog.dart` | Create project + grid cards |
+| `project_settings_dialog.dart` | Folders, cover image |
+| `sam_model_selector.dart` | SAM 2.x dropdown in editor |
+
+### `utils/`
+
+| File | Role |
+|------|------|
+| `annotation_hit_test.dart` | Box/polygon hit test under cursor (eraser) |
+
+---
+
+## Backend (`backend/`)
+
+### Entry point
+
+| File | Role |
+|------|------|
+| `main.py` | Uvicorn, logging, faulthandler → `logs/crash.log` |
+| `config.py` | HOST/PORT, `user_data/` paths, `.env` variables |
+| `server/app.py` | FastAPI + WebSocket endpoint `/ws` |
+| `server/ws_handlers.py` | Command router → services |
+| `server/service_container.py` | Lazy init: avoids importing torch until needed |
+
+### `services/` — business logic
+
+| Module | Role |
+|--------|------|
+| `project_service.py` | Project CRUD, cover, fast stats via SQLite |
+| `annotation_service.py` | COCO load/save, brush/SAM/bbox, delete image, export sync, in-memory sessions |
+| `annotation_store.py` | ~2s debounce when saving `annotations.json` (compact JSON) |
+| `dataset_index.py` | SQLite `dataset_index.db`: paginated manifest, counts, incremental delete |
+| `dataset_paths.py` | Resolves project vs legacy folder paths |
+| `image_paths.py` | Picks `images/` vs root based on where more files live |
+| `annotation_mode.py` | Bbox vs segmentation mode in COCO metadata |
+| `project_storage.py` | Read/write `project.json` |
+| `pipeline_service.py` | Orchestrates batch pipelines (detection/instance/semantic/panoptic) |
+| `agent_service.py` | Mining agent: retrieval → CLIP → download → optional label |
+| `types.py` | Request dataclasses (pipeline, agent) |
+
+### `ai/` — models and tasks
+
+| Module | Role |
+|--------|------|
+| `factory.py` | `AIEngineFactory`: lazy load Florence / SAM2 / SAM3, free VRAM |
+| `registry.py` | Normalized model IDs |
+| `types.py` | `EngineConfig` |
+| `loaders/florence.py` | Load Florence-2 |
+| `loaders/sam2.py` | Load SAM 2.1 (auto-download checkpoints) |
+| `loaders/sam3.py` | Load SAM 3.1 (`checkpoints/sam3.1_multiplex.pt`) |
+| `florence_tasks.py` | Grounding, caption, VQA |
+| `sam2_tasks.py` | Masks from boxes or points |
+| `sam3_tasks.py` | Masks from text |
+| `segmentation_tasks.py` | Shared segmentation helpers |
+| `masks.py` | Contours, polygons, mask operations |
+| `sam3_platform.py` | Platform detection / SAM3 paths |
+
+### `pipelines/` — batch labeling
+
+| Module | Mode |
+|--------|------|
+| `detection.py` | Florence-2 boxes only |
+| `instance.py` | Instances (SAM2 boxes or SAM3 text) |
+| `semantic.py` | Per-pixel classes |
+| `panoptic.py` | Things + stuff, conflict matrix |
+| `detection_prompts.py` / `prompts.py` | Prompts per mode |
+| `io.py` | Read images, numbering, video frames (backend only) |
+
+### `retrieval/` — download agent
+
+| Module | Role |
+|--------|------|
+| `pipeline.py` | `SmartRetrievalPipeline`: search → filter → download until N |
+| `registry.py` | Available sources and order |
+| `clip_scorer.py` | CLIP similarity vs prompt |
+| `validator.py` | Orchestrates candidate validation |
+| `image_quality.py` | Rejects degenerate images |
+| `sources/wikimedia.py` | Wikimedia Commons API |
+| `sources/huggingface.py` | HF datasets |
+| `sources/local_directory.py` | Local folders |
+| `sources/fiftyone_source.py` | FiftyOne (optional) |
+| `http_client.py` | HTTP client with User-Agent |
+| `resolver.py` | Resolves URLs to files |
+
+### `export/` — training formats
+
+| Module | Format |
+|--------|--------|
+| `coco_builder.py` | Read/write COCO JSON (compact by default) |
+| `dispatcher.py` | `sync_exports`: generates all selected formats |
+| `registry.py` | Format IDs, pipeline defaults, on-disk cleanup |
+| `yolo.py` / `yolo_import.py` | Export / import YOLO TXT |
+| `voc.py` | Pascal VOC XML |
+| `semantic_png.py` | Indexed PNG + preview |
+| `rle.py` | RLE JSON |
+| `binary_masks.py` | Per-instance binary PNG |
+| `panoptic_coco.py` | Panoptic COCO |
+| `raster.py` | Rasterize polygons ↔ masks (brush/eraser) |
+
+### `utils/`
+
+| Module | Role |
+|--------|------|
+| `ai_executor.py` | Runs inference in thread pool (does not block event loop) |
+| `image_io.py` | List images, directory stats, fingerprints |
+| `coords.py` | Coordinate normalization |
+
+---
+
+## Typical data flows
+
+### Open project and label
+
+1. UI: `ProjectsWorkspace` → `AppStateProvider.openProject()`
+2. WS: `load_dataset` (500-image pages) → `AnnotationService`
+3. Backend reuses fresh `dataset_index.db`; loads `annotations.json`
+4. UI shows editor; per-image annotations via `get_image_annotations` (lazy)
+5. Brush/SAM/bbox → WS → `AnnotationService._save_edits` → debounced COCO
+6. User clicks **Export labels** → `sync_exports` → YOLO/VOC/mask folders…
+
+### Download images with agent
+
+1. UI: `AgentControlPanel` → `runAgent()` (ephemeral socket)
+2. `GlobalMiningAgent` → `SmartRetrievalPipeline` + CLIP
+3. Images saved to project folder; manifest synced
+4. If auto-label ON → `PipelineService` batch labels
+5. UI opens Editor when done
+
+### Delete image (optimistic)
+
+1. UI removes image immediately (`deleteDatasetImageAt`)
+2. WS: `delete_dataset_image` → unlink file, COCO, SQLite index, export sidecars
+3. On error → UI reverts state
+
+---
+
+## On-disk data
+
+| Path | Contents |
+|------|----------|
+| `user_data/projects/{id}/annotations.json` | COCO source of truth (always private in project mode) |
+| `user_data/projects/{id}/dataset_index.db` | SQLite manifest (fast with 100k+ images) |
+| `user_data/projects/{id}/project.json` | Metadata, folder paths, annotation mode |
+| User images folder | Pixels only; linked in project.json |
+| User export folder | YOLO, VOC, masks… generated on demand |
+
+---
+
+## Useful scripts
+
+| Script | Description |
+|--------|-------------|
+| `backend/setup_env.ps1` | Create venv, install deps, optional SAM3 |
+| `backend/download_sam3_checkpoint.py` | Download `sam3.1_multiplex.pt` with `HF_TOKEN` |
+| `frontend/run_windows.ps1` | Dev: kill port 8765 + `flutter run` |
+| `frontend/install_flutter.ps1` | Install Flutter SDK |
+| `frontend/flutter.ps1` | Local wrapper for `flutter` |
+
+---
+
+## Navigate the code by task
+
+| I want to change… | Start here… |
+|-------------------|-------------|
+| Editor UI / hotkeys | `frontend/lib/ui/editor/easy_label_editor.dart` |
+| Global state / WS flows | `frontend/lib/providers/app_state_provider.dart` |
+| WebSocket commands | `backend/server/ws_handlers.py` |
+| Save annotations / brush | `backend/services/annotation_service.py` |
+| Download agent / Stop | `backend/services/agent_service.py` + `retrieval/pipeline.py` |
+| Auto-label pipeline | `backend/pipelines/` + `pipeline_service.py` |
+| Export YOLO/VOC/… | `backend/export/` |
+| VRAM models | `backend/ai/factory.py` |
+| Projects / index DB | `backend/services/project_service.py` + `dataset_index.py` |
+| UI theme / colors | `frontend/lib/core/editor_theme.dart` |
+| Environment config | `.env` + `backend/config.py` |
+
+---
+
+## Licenses
+
+- App code: see repository
+- Third-party models: [`licenses/THIRD_PARTY_NOTICES.md`](licenses/THIRD_PARTY_NOTICES.md)
+- SAM 3.1: [`licenses/SAM-LICENSE.txt`](licenses/SAM-LICENSE.txt)
+
+---
+
+## More documentation
+
+- [`instructions.md`](instructions.md) — full architecture, `.env` table, WebSocket API, known limitations
