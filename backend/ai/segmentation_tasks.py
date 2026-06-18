@@ -14,8 +14,10 @@ from backend.ai.sam3_tasks import prepare_image_state, segment_from_text_on_stat
 from backend.pipelines.categories import category_id_for_label
 from backend.pipelines.class_roles import (
     is_human_class,
+    is_sky_class,
     is_vehicle_class,
     looks_like_vehicle_bbox,
+    ordered_stuff_categories,
     ordered_thing_categories,
     primary_vehicle_category,
 )
@@ -31,6 +33,80 @@ _MAX_HUMAN_POINT_MASK_RATIO = 0.18
 _MAX_DRIVER_ON_VEHICLE_RATIO = 0.035
 _MIN_VEHICLE_MASK_RATIO = 0.05
 _HUMAN_ON_VEHICLE_OVERLAP = 0.45
+_SKY_MAX_Y_RATIO = 0.58
+_SKY_MIN_BRIGHTNESS = 100.0
+
+
+def _refine_sky_mask(mask: np.ndarray, image_rgb: np.ndarray) -> np.ndarray:
+    """Keep only upper, bright/bluish pixels — trees and buildings are not sky."""
+    if mask.sum() <= 0:
+        return mask
+
+    image_h, image_w = mask.shape[:2]
+    working = mask.astype(bool)
+    y_coords = np.arange(image_h, dtype=np.int32)[:, None]
+    working &= y_coords < int(image_h * _SKY_MAX_Y_RATIO)
+
+    rgb = image_rgb
+    if rgb.dtype != np.uint8:
+        rgb = np.clip(rgb, 0, 255).astype(np.uint8)
+    red = rgb[..., 0].astype(np.float32)
+    green = rgb[..., 1].astype(np.float32)
+    blue = rgb[..., 2].astype(np.float32)
+    brightness = 0.299 * red + 0.587 * green + 0.114 * blue
+    bluish = (blue >= red - 12.0) & (blue + 8.0 >= green)
+    bright_cloud = brightness >= 175.0
+    sky_colored = (brightness >= _SKY_MIN_BRIGHTNESS) & (bluish | bright_cloud)
+    working &= sky_colored
+
+    return working.astype(np.uint8)
+
+
+def _prepare_stuff_mask(
+    class_name: str,
+    mask: np.ndarray,
+    image_rgb: np.ndarray,
+) -> np.ndarray | None:
+    if not is_sky_class(class_name):
+        return mask
+    refined = _refine_sky_mask(mask, image_rgb)
+    if refined.sum() <= 0:
+        return None
+    return refined
+
+
+def _build_sam2_stuff_semantic_map(
+    factory: AIEngineFactory,
+    request: PipelineRequest,
+    image_rgb: np.ndarray,
+    stuff_categories: list[dict[str, Any]],
+) -> np.ndarray:
+    image_h, image_w = image_rgb.shape[:2]
+    semantic_map = np.zeros((image_h, image_w), dtype=np.int32)
+    if not stuff_categories:
+        return semantic_map
+
+    sam2 = factory.get_sam2()
+    for category in ordered_stuff_categories(stuff_categories):
+        class_name = str(category["name"])
+        category_id = int(category["id"])
+        detections = detections_for_class_names(
+            factory,
+            image_rgb,
+            [class_name],
+            prompt=request.prompt,
+        )
+        for det, segment in _segments_from_florence_detections(
+            sam2,
+            image_rgb,
+            detections,
+        ):
+            mask = _prepare_stuff_mask(class_name, segment.mask, image_rgb)
+            if mask is None:
+                continue
+            _write_mask_to_map(semantic_map, mask, category_id)
+
+    return semantic_map
 
 
 def _mask_bounds(mask: np.ndarray) -> tuple[int, int, int, int] | None:
@@ -583,7 +659,26 @@ def label_semantic_prompts(
 
     for det, segment in _segments_from_florence_detections(sam2, image_rgb, detections):
         category_id = category_id_for_label(categories, det.label)
-        labeled.append((det.label, category_id, segment))
+        mask = _prepare_stuff_mask(det.label, segment.mask, image_rgb)
+        if mask is None:
+            continue
+        ys, xs = np.where(mask > 0)
+        if ys.size == 0:
+            continue
+        x1, x2 = float(xs.min()), float(xs.max())
+        y1, y2 = float(ys.min()), float(ys.max())
+        labeled.append(
+            (
+                det.label,
+                category_id,
+                sam2_tasks.SegmentMask(
+                    mask=mask,
+                    score=segment.score,
+                    bbox_xyxy=(x1, y1, x2, y2),
+                    label=det.label,
+                ),
+            )
+        )
     return labeled
 
 
@@ -615,18 +710,12 @@ def build_panoptic_layers(
                 instance_masks.append((category_id, segment.mask))
         return semantic_map, instance_masks
 
-    sam2 = factory.get_sam2()
-    semantic_map = np.zeros((h, w), dtype=np.int32)
-
-    if stuff_prompts:
-        stuff_detections = detections_for_class_names(
-            factory, image_rgb, stuff_prompts
-        )
-        for det, segment in _segments_from_florence_detections(
-            sam2, image_rgb, stuff_detections
-        ):
-            category_id = category_id_for_label(stuff_categories, det.label)
-            _write_mask_to_map(semantic_map, segment.mask, category_id)
+    semantic_map = _build_sam2_stuff_semantic_map(
+        factory,
+        request,
+        image_rgb,
+        stuff_categories,
+    )
 
     instance_masks: list[tuple[int, np.ndarray]] = []
     if things_prompts:

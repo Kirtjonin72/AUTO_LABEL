@@ -27,6 +27,39 @@ _VEHICLE_HINTS = (
     "bicycle",
 )
 
+_SKY_HINTS = (
+    "sky",
+    "clouds",
+    "cloud",
+)
+
+
+def is_sky_class(name: str) -> bool:
+    normalized = normalize_class_name(name)
+    if not normalized:
+        return False
+    return any(hint in normalized for hint in _SKY_HINTS)
+
+
+def sky_query_aliases(class_name: str) -> list[str]:
+    normalized = normalize_class_name(class_name)
+    if not is_sky_class(class_name):
+        return []
+    aliases = ["blue sky", "sky above horizon", "open sky"]
+    return [alias for alias in aliases if alias != normalized]
+
+
+def ordered_stuff_categories(categories: list[dict]) -> list[dict]:
+    """Paint sky before ground stuff so road/grass can overwrite at the horizon."""
+    sky: list[dict] = []
+    ground: list[dict] = []
+    for category in categories:
+        if is_sky_class(str(category.get("name") or "")):
+            sky.append(category)
+        else:
+            ground.append(category)
+    return sky + ground
+
 
 def is_human_class(name: str) -> bool:
     normalized = normalize_class_name(name)

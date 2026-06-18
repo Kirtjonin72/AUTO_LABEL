@@ -11,8 +11,10 @@ from backend.export.coco_builder import CocoBuilder
 from backend.pipelines.categories import category_id_for_label
 from backend.pipelines.class_roles import (
     is_human_class,
+    is_sky_class,
     is_vehicle_class,
     max_box_area_ratio,
+    sky_query_aliases,
     vehicle_query_aliases,
 )
 from backend.pipelines.detection_prompts import detection_prompt_variants
@@ -213,6 +215,16 @@ def _accept_detection(
     image_w: int,
     image_h: int,
 ) -> Detection | None:
+    if is_sky_class(class_name):
+        center_x, center_y = _box_center(detection.bbox_xyxy)
+        if center_y > image_h * 0.48:
+            logger.debug(
+                "Rejected %r detection — sky center too low (y=%.0f)",
+                class_name,
+                center_y,
+            )
+            return None
+
     if not _is_valid_box(detection.bbox_xyxy, image_w, image_h, class_name=class_name):
         return None
 
@@ -265,6 +277,8 @@ def _query_variants_for_class(class_name: str, context_prompt: str) -> list[str]
     for variant in detection_prompt_variants(class_name):
         add(variant)
     for alias in vehicle_query_aliases(class_name):
+        add(alias)
+    for alias in sky_query_aliases(class_name):
         add(alias)
 
     context = context_prompt.strip()
