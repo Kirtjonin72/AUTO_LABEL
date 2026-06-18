@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import torch
@@ -48,24 +49,28 @@ def _tensor_to_numpy(value: torch.Tensor | np.ndarray) -> np.ndarray:
     return np.asarray(value)
 
 
-def segment_from_text(
+def _require_mapping_state(state: Any, step: str) -> dict[str, Any]:
+    if isinstance(state, dict):
+        return state
+    raise RuntimeError(
+        f"SAM 3.1 {step} returned {type(state).__name__}, expected state dict"
+    )
+
+
+def prepare_image_state(
     handle: Sam3ModelHandle,
     image_rgb: np.ndarray,
-    prompt: str,
-) -> list[SegmentMask]:
-    prompt = prompt.strip()
-    if not prompt:
-        return []
-
+) -> dict[str, Any]:
     processor = handle.processor
     assert processor is not None
 
     pil_image = Image.fromarray(image_rgb)
     with _sam3_inference_context(handle.device):
         state = processor.set_image(pil_image)
-        processor.reset_all_prompts(state)
-        state = processor.set_text_prompt(prompt=prompt, state=state)
+    return _require_mapping_state(state, "set_image")
 
+
+def _segments_from_state(state: dict[str, Any], prompt: str) -> list[SegmentMask]:
     masks = state.get("masks")
     boxes = state.get("boxes")
     scores = state.get("scores")
@@ -75,6 +80,8 @@ def segment_from_text(
     masks_np = _tensor_to_numpy(masks)
     boxes_np = _tensor_to_numpy(boxes)
     scores_np = _tensor_to_numpy(scores)
+    if masks_np.shape[0] == 0:
+        return []
 
     segments: list[SegmentMask] = []
     for index in range(masks_np.shape[0]):
@@ -88,6 +95,35 @@ def segment_from_text(
                 label=prompt,
             )
         )
+    return segments
+
+
+def segment_from_text_on_state(
+    handle: Sam3ModelHandle,
+    prompt: str,
+    state: dict[str, Any],
+) -> tuple[list[SegmentMask], dict[str, Any]]:
+    prompt = prompt.strip()
+    if not prompt:
+        return [], state
+
+    processor = handle.processor
+    assert processor is not None
+
+    processor.reset_all_prompts(state)
+    with _sam3_inference_context(handle.device):
+        next_state = processor.set_text_prompt(prompt=prompt, state=state)
+    next_state = _require_mapping_state(next_state, "set_text_prompt")
+    return _segments_from_state(next_state, prompt), next_state
+
+
+def segment_from_text(
+    handle: Sam3ModelHandle,
+    image_rgb: np.ndarray,
+    prompt: str,
+) -> list[SegmentMask]:
+    state = prepare_image_state(handle, image_rgb)
+    segments, _ = segment_from_text_on_state(handle, prompt, state)
     return segments
 
 
@@ -129,7 +165,9 @@ def semantic_map_from_text_prompts(
 ) -> np.ndarray:
     height, width = image_rgb.shape[:2]
     semantic_map = np.zeros((height, width), dtype=np.int32)
+    state = prepare_image_state(handle, image_rgb)
     for prompt, category_id in zip(prompts, category_ids):
-        for segment in segment_from_text(handle, image_rgb, prompt):
+        segments, state = segment_from_text_on_state(handle, prompt, state)
+        for segment in segments:
             semantic_map[segment.mask > 0] = category_id
     return semantic_map

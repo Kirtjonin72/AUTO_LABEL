@@ -138,6 +138,8 @@ class CocoBuilder:
             ]
 
         for ann in other.data["annotations"]:
+            if not isinstance(ann, dict):
+                continue
             old_image_id = int(ann["image_id"])
             if old_image_id not in image_id_map:
                 continue

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import shutil
 import tempfile
@@ -9,6 +10,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import torch
 
 from backend.ai.factory import AIEngineFactory
 from backend.ai.registry import is_sam3_model
@@ -49,6 +52,10 @@ def _release_clip_scorer(clip_scorer: ClipScorer | None) -> None:
     """Free GPU memory before loading SAM / Florence for labeling."""
     if clip_scorer is not None:
         clip_scorer.unload()
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        torch.cuda.synchronize()
 
 
 @dataclass
@@ -61,7 +68,7 @@ class AgentRequest:
     pipeline_mode: PipelineMode = "instance"
     things_prompt: str = ""
     stuff_prompt: str = ""
-    export_formats: list[str] = field(default_factory=lambda: ["yolo"])
+    export_formats: list[str] = field(default_factory=list)
     search_backends: list[str] = field(default_factory=list)
     project_id: str | None = None
     images_dir: str | None = None
@@ -86,7 +93,7 @@ class AgentRequest:
             pipeline_mode=payload.get("pipeline_mode", "instance"),
             things_prompt=str(payload.get("things_prompt", "")).strip(),
             stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
+            export_formats=list(payload.get("export_formats") or []),
             search_backends=list(payload.get("search_backends") or []),
             project_id=str(payload["project_id"]) if payload.get("project_id") else None,
             images_dir=str(payload["images_dir"]).strip() if payload.get("images_dir") else None,
@@ -406,9 +413,16 @@ class GlobalMiningAgent:
                 await sam_task
             except Exception as exc:
                 logger.exception("Segmentation model warmup failed")
+                hint = ""
+                if isinstance(exc, OSError) and getattr(exc, "errno", None) == 22:
+                    hint = (
+                        " GPU memory may be exhausted after downloading images. "
+                        "Restart the backend, try SAM 2.1 Small instead of SAM 3.1, "
+                        "or reduce the image count."
+                    )
                 yield {
                     "type": "error",
-                    "message": f"Failed to load segmentation model: {exc}",
+                    "message": f"Failed to load segmentation model: {exc}.{hint}",
                 }
                 return
 
@@ -476,9 +490,16 @@ class GlobalMiningAgent:
 
             async for event in self._pipeline_service.run(pipeline_payload):
                 if event.get("type") == "pipeline_progress":
+                    status = event.get("status", "processing")
                     file_name = event.get("file_name")
                     current = event.get("current", 0)
                     target = event.get("target", len(verified_paths))
+                    if status == "exporting":
+                        detail = event.get("detail") or "Exporting labels..."
+                    elif file_name:
+                        detail = f"Labeling {file_name} ({current}/{target})"
+                    else:
+                        detail = event.get("detail") or f"Labeling image {current}/{target}"
                     yield {
                         "type": "agent_progress",
                         "status": "labeling",
@@ -486,13 +507,20 @@ class GlobalMiningAgent:
                         "target": target,
                         "phase": "labeling",
                         "file_name": file_name,
-                        "detail": (
-                            f"Labeling {file_name} ({current}/{target})"
-                            if file_name
-                            else f"Labeling image {current}/{target}"
-                        ),
+                        "detail": detail,
                     }
                 elif event.get("type") == "pipeline_result":
+                    result_status = str(event.get("status") or "completed")
+                    if result_status == "cancelled":
+                        yield {
+                            "type": "agent_result",
+                            "status": "cancelled",
+                            "verified_images": len(verified_paths),
+                            "labeled": (event.get("images_processed") or 0) > 0,
+                            "message": event.get("message")
+                            or "Labeling was stopped before completion",
+                        }
+                        return
                     annotation_count = 0
                     export = event.get("export") or {}
                     coco_master = export.get("coco_master")

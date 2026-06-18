@@ -120,7 +120,7 @@ class _CategoryColorPickerDialogState extends State<_CategoryColorPickerDialog> 
                         'This color is already used by another class.',
                         style: TextStyle(
                           color: EditorTheme.danger.withValues(alpha: 0.95),
-                          fontSize: 12,
+                          fontSize: 14,
                         ),
                       ),
                     ],
@@ -338,7 +338,7 @@ class _RgbSlider extends StatelessWidget {
           width: 16,
           child: Text(
             label,
-            style: const TextStyle(color: EditorTheme.muted, fontSize: 12),
+            style: const TextStyle(color: EditorTheme.muted, fontSize: 14),
           ),
         ),
         Expanded(
@@ -362,7 +362,7 @@ class _RgbSlider extends StatelessWidget {
             textAlign: TextAlign.end,
             style: const TextStyle(
               color: EditorTheme.text,
-              fontSize: 12,
+              fontSize: 14,
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),

@@ -141,3 +141,8 @@ class AIEngineFactory:
             del self._sam3
             self._sam3 = None
         _release_vram()
+
+    def release_labeling_memory(self) -> None:
+        """Drop Florence/SAM from VRAM after batch labeling or export."""
+        self._offload_florence()
+        self._offload_segmentation()

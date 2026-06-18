@@ -205,20 +205,12 @@ class BackendWebSocketService {
         try {
           final event = jsonDecode(raw as String) as Map<String, dynamic>;
           final type = event['type'] as String?;
-          if (type != 'pipeline_progress' &&
-              type != 'pipeline_result' &&
-              type != 'error') {
+          if (type == 'pipeline_result' || type == 'error') {
+            finish(event);
             return;
           }
-          if (!controller.isClosed) {
+          if (type == 'pipeline_progress' && !controller.isClosed) {
             controller.add(event);
-          }
-          if (type == 'pipeline_result' || type == 'error') {
-            finished = true;
-            subscription.cancel();
-            if (!controller.isClosed) {
-              controller.close();
-            }
           }
         } catch (error) {
           finish({'type': 'error', 'message': 'Invalid backend payload: $error'});

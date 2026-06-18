@@ -36,35 +36,30 @@ class ProjectsWorkspace extends StatelessWidget {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
-                FilledButton.icon(
-                  onPressed: loading ? null : () => _createProject(context),
-                  icon: const Icon(Icons.add),
-                  label: const Text('New project'),
-                ),
               ],
             ),
             const SizedBox(height: 20),
             Expanded(
               child: loading && projects.isEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : projects.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No projects yet. Create one to get started.',
-                            style: Theme.of(context).textTheme.bodyLarge,
-                          ),
-                        )
-                      : GridView.builder(
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 280,
-                            mainAxisSpacing: 16,
-                            crossAxisSpacing: 16,
-                            childAspectRatio: 0.72,
-                          ),
-                          itemCount: projects.length,
-                          itemBuilder: (context, index) {
-                            final project = projects[index];
-                            return ProjectCard(
+                  : GridView.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 280,
+                        mainAxisSpacing: 16,
+                        crossAxisSpacing: 16,
+                        childAspectRatio: 0.72,
+                      ),
+                      itemCount: projects.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return NewProjectCard(
+                            enabled: !loading,
+                            onTap: () => _createProject(context),
+                          );
+                        }
+                        final project = projects[index - 1];
+                        return ProjectCard(
                               project: project,
                               onOpen: () => context.read<AppStateProvider>().openProject(project),
                               onDelete: () async {

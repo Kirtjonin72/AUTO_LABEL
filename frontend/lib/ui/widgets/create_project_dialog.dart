@@ -1,7 +1,9 @@
 import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/services/folder_picker_service.dart';
+import 'package:autolabel/ui/widgets/editor_dropdown.dart';
 import 'package:autolabel/ui/widgets/project_settings_dialog.dart';
 import 'package:autolabel/ui/widgets/project_cover_image.dart';
 import 'package:flutter/material.dart';
@@ -89,51 +91,13 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
             const SizedBox(height: 16),
             Text('Type', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 12),
-            ...AppConstants.pipelineModes.map((mode) {
-              final selected = _pipelineMode == mode;
-              final colorScheme = Theme.of(context).colorScheme;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: Material(
-                  color: selected
-                      ? colorScheme.primaryContainer.withValues(alpha: 0.35)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: _creating
-                        ? null
-                        : () => setState(() => _pipelineMode = mode),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            selected
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            size: 20,
-                            color: selected
-                                ? colorScheme.primary
-                                : colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              AppConstants.pipelineModeLabel(mode),
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }),
+            EditorDropdown(
+              value: _pipelineMode,
+              items: AppConstants.pipelineModes,
+              itemLabel: AppConstants.pipelineModeLabel,
+              enabled: !_creating,
+              onChanged: (mode) => setState(() => _pipelineMode = mode),
+            ),
             const SizedBox(height: 12),
             TextButton.icon(
               onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
@@ -191,6 +155,83 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               : const Text('Create'),
         ),
       ],
+    );
+  }
+}
+
+class NewProjectCard extends StatelessWidget {
+  const NewProjectCard({
+    super.key,
+    required this.onTap,
+    this.enabled = true,
+  });
+
+  final VoidCallback onTap;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: EditorTheme.accent.withValues(alpha: 0.35),
+        ),
+      ),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      EditorTheme.panelElev,
+                      EditorTheme.accent.withValues(alpha: 0.22),
+                    ],
+                  ),
+                ),
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: EditorTheme.accent.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: EditorTheme.accent.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: const SizedBox(
+                      width: 64,
+                      height: 64,
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 40,
+                        color: EditorTheme.accent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'New project',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: EditorTheme.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+            const SizedBox(height: 48),
+          ],
+        ),
+      ),
     );
   }
 }

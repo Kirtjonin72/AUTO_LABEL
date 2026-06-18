@@ -697,7 +697,7 @@ class _GridTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 11,
+                          fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -779,7 +779,7 @@ class _LegendChip extends StatelessWidget {
             label,
             style: const TextStyle(
               color: EditorTheme.text,
-              fontSize: 11,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
             ),
           ),

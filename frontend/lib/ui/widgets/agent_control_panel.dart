@@ -146,91 +146,48 @@ class _AgentControlPanelState extends State<AgentControlPanel> {
             const SizedBox(height: 12),
             RetrievalSourceSelector(enabled: !running),
             const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  'Image count',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: EditorTheme.muted,
-                      ),
-                ),
-                const SizedBox(width: 16),
-                SizedBox(
-                  width: 96,
-                  child: TextField(
-                    controller: _countController,
-                    focusNode: _countFocusNode,
-                    textAlign: TextAlign.center,
-                    decoration: const InputDecoration(
-                      hintText: '10',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
-                      ),
-                    ),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    onChanged: (value) {
-                      final parsed = int.tryParse(value);
-                      if (parsed != null) {
-                        state.setTotalImages(parsed);
-                      }
-                    },
-                    onEditingComplete: () {
-                      final parsed = int.tryParse(_countController.text);
-                      if (parsed != null) {
-                        state.setTotalImages(parsed);
-                      } else {
-                        _syncCountController(state.totalImages);
-                      }
-                      _countFocusNode.unfocus();
-                    },
-                  ),
-                ),
-              ],
+            TextField(
+              controller: _countController,
+              focusNode: _countFocusNode,
+              enabled: !running,
+              decoration: const InputDecoration(
+                labelText: 'Image count',
+                hintText: '10',
+                border: OutlineInputBorder(),
+              ),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onChanged: (value) {
+                final parsed = int.tryParse(value);
+                if (parsed != null) {
+                  state.setTotalImages(parsed);
+                }
+              },
+              onEditingComplete: () {
+                final parsed = int.tryParse(_countController.text);
+                if (parsed != null) {
+                  state.setTotalImages(parsed);
+                } else {
+                  _syncCountController(state.totalImages);
+                }
+                _countFocusNode.unfocus();
+              },
             ),
             const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Text(
-                  'Output folder',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: EditorTheme.muted,
-                      ),
+            TextField(
+              controller: _outputController,
+              readOnly: true,
+              enabled: !running,
+              decoration: InputDecoration(
+                labelText: 'Output folder',
+                hintText: r'C:\Users\Miguel\Desktop\mi_dataset',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: 'Browse folder',
+                  onPressed: running ? null : () => _pickOutputDir(context),
+                  icon: const Icon(Icons.folder_open),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: TextField(
-                    controller: _outputController,
-                    readOnly: true,
-                    decoration: InputDecoration(
-                      hintText: r'C:\Users\Miguel\Desktop\mi_dataset',
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
-                      ),
-                      suffixIcon: IconButton(
-                        tooltip: 'Browse folder',
-                        onPressed:
-                            running ? null : () => _pickOutputDir(context),
-                        icon: const Icon(Icons.folder_open),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: running ? null : () => _pickOutputDir(context),
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Browse output folder'),
+              ),
             ),
             const SizedBox(height: 16),
             Row(
@@ -263,16 +220,20 @@ class _AgentControlPanelState extends State<AgentControlPanel> {
                     ),
                   ),
                 ),
-                if (state.canStopAgentDownload) ...[
+                if (state.canStopAgentDownload || state.canStopLabeling) ...[
                   const SizedBox(width: 12),
                   Tooltip(
-                    message: state.labelImagesEnabled
-                        ? 'Stop downloading and label downloaded images'
-                        : 'Stop downloading images',
+                    message: state.canStopLabeling
+                        ? 'Stop labeling after the current image'
+                        : state.labelImagesEnabled
+                            ? 'Stop downloading and label downloaded images'
+                            : 'Stop downloading images',
                     child: OutlinedButton.icon(
                       onPressed: state.agentStopPending
                           ? null
-                          : state.stopAgentDownload,
+                          : state.canStopLabeling
+                              ? state.stopLabeling
+                              : state.stopAgentDownload,
                       icon: Icon(
                         state.agentStopPending
                             ? Icons.hourglass_top

@@ -100,6 +100,73 @@ class EditorToolRail extends StatelessWidget {
   }
 }
 
+class EditorDatasetActions extends StatelessWidget {
+  const EditorDatasetActions({
+    super.key,
+    required this.enabled,
+    required this.onBrowse,
+    required this.onDelete,
+  });
+
+  final bool enabled;
+  final VoidCallback onBrowse;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 20),
+        Text(
+          'Images',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: EditorTheme.muted,
+              ),
+        ),
+        const SizedBox(height: 8),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: EditorTheme.panelBg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: EditorTheme.border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _ToolIconTile(
+                    icon: Icons.grid_view_rounded,
+                    label: 'Browse',
+                    active: false,
+                    activeColor: EditorTheme.accentHover,
+                    idleIconColor: EditorTheme.accentHover,
+                    enabled: enabled,
+                    onTap: onBrowse,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _ToolIconTile(
+                    icon: Icons.delete_outline,
+                    label: 'Delete',
+                    active: false,
+                    activeColor: EditorTheme.danger,
+                    idleIconColor: EditorTheme.danger,
+                    enabled: enabled,
+                    onTap: onDelete,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ToolIconTile extends StatelessWidget {
   const _ToolIconTile({
     this.icon,
@@ -108,6 +175,8 @@ class _ToolIconTile extends StatelessWidget {
     required this.onTap,
     required this.active,
     required this.activeColor,
+    this.idleIconColor,
+    this.enabled = true,
   }) : assert(icon != null || asset != null);
 
   final IconData? icon;
@@ -116,19 +185,33 @@ class _ToolIconTile extends StatelessWidget {
   final VoidCallback onTap;
   final bool active;
   final Color activeColor;
+  final Color? idleIconColor;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final bg = active ? activeColor.withValues(alpha: 0.16) : Colors.transparent;
-    final border = active ? activeColor : EditorTheme.border;
-    final fg = active ? activeColor : EditorTheme.muted;
+    final bg = !enabled
+        ? Colors.transparent
+        : active
+            ? activeColor.withValues(alpha: 0.16)
+            : Colors.transparent;
+    final border = !enabled
+        ? EditorTheme.border.withValues(alpha: 0.5)
+        : active
+            ? activeColor
+            : EditorTheme.border;
+    final fg = !enabled
+        ? EditorTheme.muted.withValues(alpha: 0.38)
+        : active
+            ? activeColor
+            : (idleIconColor ?? EditorTheme.muted);
 
     return Material(
       color: bg,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
+        onTap: enabled ? onTap : null,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
@@ -153,7 +236,7 @@ class _ToolIconTile extends StatelessWidget {
                 label,
                 style: TextStyle(
                   color: fg,
-                  fontSize: 11,
+                  fontSize: 14,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                 ),
               ),

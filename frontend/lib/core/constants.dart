@@ -33,7 +33,7 @@ class AppConstants {
     'sam2-small': 'SAM 2.1 Small',
     'sam2-base-plus': 'SAM 2.1 Base+',
     'sam2-large': 'SAM 2.1 Large',
-    'sam3.1': 'SAM 3.1 — text prompts (Create only)',
+    'sam3.1': 'SAM 3.1',
   };
 
   /// Create / pipeline picker (includes SAM 3.1; excludes detection-only).
@@ -47,6 +47,24 @@ class AppConstants {
 
   static String segmentationModelLabel(String id) =>
       segmentationModelLabels[id] ?? id;
+
+  /// Label folder / Download picker: SAM 2.1 runs with Florence-2; Download+label also uses CLIP.
+  static String createSegmentationModelLabel(
+    String id, {
+    bool includeRetrieval = false,
+  }) {
+    if (id == 'sam3.1') {
+      return segmentationModelLabels[id] ?? id;
+    }
+    final parts = <String>[
+      segmentationModelLabels[id] ?? id,
+      'Florence-2',
+    ];
+    if (includeRetrieval) {
+      parts.add('CLIP');
+    }
+    return parts.join(' + ');
+  }
 
   // --- Pipeline modes ---
 
@@ -113,15 +131,15 @@ class AppConstants {
 
   static const exportFormatDescriptions = {
     'yolo':
-        'Instance/detection only: one .txt per image with bbox or YOLO-seg polygon lines (not panoptic).',
-    'voc': 'One Pascal VOC XML per image with pixel bboxes.',
+        'One .txt per image. Each line is one object: class ID and normalized bbox or polygon (YOLO format).',
+    'voc':
+        'One XML per image with axis-aligned bounding boxes in pixel coordinates (Pascal VOC).',
     'semantic_png':
-        'Semantic segmentation: one lossless PNG per image (dense class mask; labeled images only).',
+        'One PNG per image: each pixel is a class label (semantic segmentation mask).',
     'rle':
-        'Instance masks as COCO RLE in annotations_rle.json (compressed polygons, not full-image panoptic).',
+        'COCO JSON with run-length encoded (RLE) binary masks—one instance per annotation.',
     'panoptic_coco':
-        'Each pixel stores a segment ID as RGB: id = R + G×256 + B×256² (0 = void). '
-        'IDs match segments_info in panoptic.json.',
+        'COCO panoptic: RGB PNG (segment ID per pixel) + JSON with segments_info. ID 0 = unlabeled.',
   };
 
   static String exportFormatShortLabel(String id) =>
@@ -138,10 +156,10 @@ class AppConstants {
   };
 
   static const defaultExportFormatsByPipelineMode = {
-    'detection': ['yolo'],
-    'semantic': ['semantic_png'],
-    'instance': ['yolo', 'rle'],
-    'panoptic': ['panoptic_coco'],
+    'detection': <String>[],
+    'semantic': <String>[],
+    'instance': <String>[],
+    'panoptic': <String>[],
   };
 
   static List<String> exportFormatsForPipelineMode(String mode) =>
@@ -149,7 +167,7 @@ class AppConstants {
 
   static List<String> defaultExportFormatsForPipelineMode(String mode) =>
       List<String>.from(
-        defaultExportFormatsByPipelineMode[mode] ?? const ['yolo'],
+        defaultExportFormatsByPipelineMode[mode] ?? const <String>[],
       );
 
   /// Images fetched per WebSocket page when opening large datasets.

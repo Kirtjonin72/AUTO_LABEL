@@ -54,19 +54,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                   },
                   labelType: NavigationRailLabelType.all,
-                  leading: const Padding(
-                    padding: EdgeInsets.only(top: 12, bottom: 8),
-                    child: Text(
-                      'AUTO\nLABEL',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
                   destinations: const [
                     NavigationRailDestination(
                       icon: Icon(Icons.folder_special_outlined),

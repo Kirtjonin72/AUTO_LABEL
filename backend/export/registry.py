@@ -12,11 +12,11 @@ RLE = "rle"
 PANOPTIC_COCO = "panoptic_coco"
 
 EXPORT_FORMAT_LABELS: dict[str, str] = {
-    YOLO: "YOLO TXT — instance/detection polygons or bboxes (not panoptic)",
-    VOC: "Pascal VOC XML — one .xml per image with pixel bboxes",
-    SEMANTIC_PNG: "Semantic PNG — dense per-pixel class masks",
-    RLE: "RLE JSON — COCO run-length instance masks",
-    PANOPTIC_COCO: "COCO Panoptic — segment ID in RGB (id=R+G×256+B×256²) + panoptic.json",
+    YOLO: "YOLO TXT — normalized bbox or polygon per object",
+    VOC: "Pascal VOC XML — axis-aligned bboxes in pixels",
+    SEMANTIC_PNG: "Semantic PNG — per-pixel class label mask",
+    RLE: "RLE JSON — COCO run-length encoded instance masks",
+    PANOPTIC_COCO: "COCO Panoptic — RGB segment-ID PNG + panoptic.json",
 }
 
 FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
@@ -27,10 +27,10 @@ FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
 }
 
 DEFAULT_FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
-    "detection": [YOLO],
-    "semantic": [SEMANTIC_PNG],
-    "instance": [YOLO, RLE],
-    "panoptic": [PANOPTIC_COCO],
+    "detection": [],
+    "semantic": [],
+    "instance": [],
+    "panoptic": [],
 }
 
 FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
@@ -39,8 +39,8 @@ FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
 }
 
 DEFAULT_FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
-    "bbox": [YOLO],
-    "segmentation": [YOLO],
+    "bbox": [],
+    "segmentation": [],
 }
 
 
@@ -52,11 +52,7 @@ def normalize_export_formats(
 ) -> list[str]:
     allowed = allowed_formats(pipeline_mode=pipeline_mode, editor_mode=editor_mode)
     if not formats:
-        if pipeline_mode:
-            return list(DEFAULT_FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO]))
-        if editor_mode:
-            return list(DEFAULT_FORMATS_BY_EDITOR_MODE.get(editor_mode, [YOLO]))
-        return [YOLO]
+        return []
 
     seen: set[str] = set()
     normalized: list[str] = []
@@ -68,13 +64,7 @@ def normalize_export_formats(
             continue
         seen.add(key)
         normalized.append(key)
-    if normalized:
-        return normalized
-    if pipeline_mode:
-        return list(DEFAULT_FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO]))
-    if editor_mode:
-        return list(DEFAULT_FORMATS_BY_EDITOR_MODE.get(editor_mode, [YOLO]))
-    return [YOLO]
+    return normalized
 
 
 def allowed_formats(

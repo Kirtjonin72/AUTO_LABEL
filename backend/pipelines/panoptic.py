@@ -3,12 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from backend.ai.factory import AIEngineFactory
 from backend.ai.masks import apply_instance_over_semantic, mask_to_polygons, normalize_flat_coords
 from backend.ai.segmentation_tasks import build_panoptic_layers
 from backend.export.coco_builder import CocoBuilder
+from backend.pipelines.categories import resolve_panoptic_categories_for_request
 from backend.pipelines.io import save_pipeline_image
-from backend.pipelines.prompts import resolve_panoptic_categories
 from backend.services.types import PipelineRequest
 from backend.utils.image_io import load_bgr_image, load_rgb_image
 
@@ -18,7 +20,9 @@ def run_panoptic_pipeline(
     request: PipelineRequest,
     items: list[tuple[str, Path | None, Any]],
 ) -> tuple[CocoBuilder, list[dict[str, Any]], list[str]]:
-    categories, things_categories, stuff_categories = resolve_panoptic_categories(request)
+    categories, things_categories, stuff_categories = resolve_panoptic_categories_for_request(
+        request
+    )
     builder = CocoBuilder(categories)
     builder.data.setdefault("info", {})["panoptic"] = {
         "things_category_ids": [int(category["id"]) for category in things_categories],
@@ -42,7 +46,7 @@ def run_panoptic_pipeline(
         )
         panoptic_map = apply_instance_over_semantic(semantic_map, instance_masks)
 
-        for category_id in sorted(set(panoptic_map.flat) - {0}):
+        for category_id in sorted(int(value) for value in set(panoptic_map.flat) - {0}):
             class_mask = (panoptic_map == category_id).astype(np.uint8)
             label = next(
                 (str(category["name"]) for category in categories if int(category["id"]) == category_id),

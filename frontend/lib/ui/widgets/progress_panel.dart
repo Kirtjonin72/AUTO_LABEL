@@ -1,3 +1,4 @@
+import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,33 @@ class ProgressPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppStateProvider>();
     final progress = state.progress;
+    final error = progress.message?.trim();
+    final detail = progress.detail?.trim();
+    final isActive =
+        progress.phase == AgentPhase.mining || progress.phase == AgentPhase.labeling;
+    final isCompleted = progress.phase == AgentPhase.completed;
+
+    final Widget statusLine;
+    if (error != null && error.isNotEmpty) {
+      statusLine = Text(
+        error,
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      );
+    } else if ((isActive || isCompleted) &&
+        detail != null &&
+        detail.isNotEmpty) {
+      statusLine = Text(
+        detail,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: EditorTheme.muted,
+            ),
+      );
+    } else {
+      final idle = state.statusMessage?.trim();
+      statusLine = Text(idle?.isNotEmpty == true ? idle! : 'Waiting...');
+    }
+
+    final showProgressBar = isActive && progress.target > 0;
 
     return Card(
       child: Padding(
@@ -19,26 +47,14 @@ class ProgressPanel extends StatelessWidget {
           children: [
             Text('Status', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            Text(state.statusMessage ?? 'Waiting...'),
-            if (progress.detail != null && progress.detail!.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                progress.detail!,
-                style: Theme.of(context).textTheme.bodySmall,
+            statusLine,
+            if (showProgressBar) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                value: progress.target == 0 ? null : progress.ratio,
               ),
-            ],
-            const SizedBox(height: 12),
-            LinearProgressIndicator(
-              value: progress.target == 0 ? null : progress.ratio,
-            ),
-            const SizedBox(height: 8),
-            Text(_phaseLabel(progress)),
-            if (progress.message != null) ...[
               const SizedBox(height: 8),
-              Text(
-                progress.message!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              Text(_phaseLabel(progress)),
             ],
           ],
         ),

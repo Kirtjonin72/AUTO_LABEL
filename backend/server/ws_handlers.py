@@ -94,9 +94,11 @@ def handle_engine_command(
         return response
 
     if command == "stop_agent":
+        agent_stopped = services.agent.request_stop()
+        pipeline_stopped = services.pipeline_service.request_stop()
         return {
             "type": "agent_stop_requested",
-            "accepted": services.agent.request_stop(),
+            "accepted": agent_stopped or pipeline_stopped,
         }
 
     return None
@@ -158,8 +160,14 @@ async def handle_streaming_command(
 ) -> bool:
     """Returns True when the command was handled (response streamed on socket)."""
     if command == "run_pipeline":
-        async for event in services.pipeline_service.run(payload):
-            await websocket.send_text(json.dumps(event))
+        try:
+            async for event in services.pipeline_service.run(payload):
+                await websocket.send_text(json.dumps(event))
+        except Exception as exc:
+            logger.exception("run_pipeline failed")
+            await websocket.send_text(
+                json.dumps({"type": "error", "message": f"Labeling failed: {exc}"})
+            )
         return True
 
     if command == "run_agent":

@@ -149,7 +149,7 @@ class _SourceChip extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: labelColor,
-          fontSize: 13,
+          fontSize: 15,
           fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
         ),
       ),

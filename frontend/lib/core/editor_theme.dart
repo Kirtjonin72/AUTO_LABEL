@@ -21,6 +21,8 @@ abstract final class EditorTheme {
   static const topBarHeight = 56.0;
   static const bottomBarHeight = 52.0;
 
+  static const fontFamily = 'ExpletusSans';
+
   static const categoryPalette = [
     Color(0xFF00FFFF),
     Color(0xFFFFA500),
@@ -40,6 +42,18 @@ abstract final class EditorTheme {
   /// Opacity for segmentation mask overlay (preview + saved annotations).
   static const maskOverlayAlpha = 0.35;
 
+  static TextStyle uiText({
+    Color color = text,
+    double? fontSize,
+    FontWeight? fontWeight,
+  }) =>
+      TextStyle(
+        fontFamily: fontFamily,
+        color: color,
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+      );
+
   static ThemeData materialTheme() {
     const colorScheme = ColorScheme.dark(
       primary: accent,
@@ -56,8 +70,36 @@ abstract final class EditorTheme {
 
     const titleWeight = FontWeight.w600;
 
+    final textTheme = TextTheme(
+      headlineSmall: uiText(
+        color: textStrong,
+        fontWeight: titleWeight,
+        fontSize: 24,
+      ),
+      titleLarge: uiText(
+        color: textStrong,
+        fontWeight: titleWeight,
+        fontSize: 22,
+      ),
+      titleMedium: uiText(
+        color: textStrong,
+        fontWeight: titleWeight,
+        fontSize: 18,
+      ),
+      titleSmall: uiText(
+        color: textStrong,
+        fontWeight: titleWeight,
+        fontSize: 15,
+      ),
+      bodyLarge: uiText(color: text, fontSize: 17),
+      bodyMedium: uiText(color: text, fontSize: 15),
+      bodySmall: uiText(color: muted, fontSize: 15),
+      labelLarge: uiText(color: muted, fontSize: 15),
+    );
+
     return ThemeData(
       useMaterial3: true,
+      fontFamily: fontFamily,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: pageBg,
@@ -65,30 +107,17 @@ abstract final class EditorTheme {
       dividerColor: border,
       splashColor: accent.withValues(alpha: 0.12),
       highlightColor: accent.withValues(alpha: 0.08),
-      textTheme: const TextTheme(
-        headlineSmall: TextStyle(
-          color: textStrong,
-          fontWeight: titleWeight,
-          fontSize: 22,
-        ),
-        titleMedium: TextStyle(
-          color: textStrong,
-          fontWeight: titleWeight,
-          fontSize: 16,
-        ),
-        bodyMedium: TextStyle(color: text, fontSize: 14),
-        bodySmall: TextStyle(color: muted, fontSize: 12),
-        labelLarge: TextStyle(color: muted, fontSize: 14),
-      ),
-      appBarTheme: const AppBarTheme(
+      textTheme: textTheme,
+      primaryTextTheme: textTheme,
+      appBarTheme: AppBarTheme(
         backgroundColor: panelBg,
         foregroundColor: textStrong,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        titleTextStyle: TextStyle(
+        titleTextStyle: uiText(
           color: textStrong,
-          fontSize: 18,
+          fontSize: 20,
           fontWeight: titleWeight,
         ),
       ),
@@ -97,8 +126,8 @@ abstract final class EditorTheme {
         indicatorColor: accent.withValues(alpha: 0.25),
         selectedIconTheme: const IconThemeData(color: accent),
         unselectedIconTheme: const IconThemeData(color: muted),
-        selectedLabelTextStyle: const TextStyle(color: accent, fontSize: 12),
-        unselectedLabelTextStyle: const TextStyle(color: muted, fontSize: 12),
+        selectedLabelTextStyle: uiText(color: accent, fontSize: 15),
+        unselectedLabelTextStyle: uiText(color: muted, fontSize: 15),
       ),
       cardTheme: CardThemeData(
         color: panelBg,
@@ -115,15 +144,15 @@ abstract final class EditorTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: panelElev,
-        labelStyle: const TextStyle(color: text, fontSize: 12),
+        labelStyle: uiText(color: text, fontSize: 15),
         side: const BorderSide(color: border),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: panelElev,
-        labelStyle: const TextStyle(color: muted),
-        hintStyle: TextStyle(color: muted.withValues(alpha: 0.7)),
+        labelStyle: uiText(color: muted, fontSize: 15),
+        hintStyle: uiText(color: muted.withValues(alpha: 0.7), fontSize: 15),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(8),
           borderSide: const BorderSide(color: border),
@@ -142,7 +171,7 @@ abstract final class EditorTheme {
           backgroundColor: WidgetStatePropertyAll(panelElev),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         ),
-        textStyle: const TextStyle(color: text),
+        textStyle: uiText(color: text, fontSize: 15),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: accent,
@@ -173,16 +202,16 @@ abstract final class EditorTheme {
           borderRadius: BorderRadius.circular(10),
           side: const BorderSide(color: border),
         ),
-        titleTextStyle: const TextStyle(
+        titleTextStyle: uiText(
           color: textStrong,
-          fontSize: 18,
+          fontSize: 20,
           fontWeight: titleWeight,
         ),
-        contentTextStyle: const TextStyle(color: text, fontSize: 14),
+        contentTextStyle: uiText(color: text, fontSize: 15),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: panelElev,
-        contentTextStyle: const TextStyle(color: text),
+        contentTextStyle: uiText(color: text, fontSize: 15),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
@@ -195,7 +224,7 @@ abstract final class EditorTheme {
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: border),
         ),
-        textStyle: const TextStyle(color: text, fontSize: 12),
+        textStyle: uiText(color: text, fontSize: 15),
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(

@@ -22,3 +22,14 @@ flutter:
     - assets/icons/eraser.png
     - assets/licenses/THIRD_PARTY_NOTICES.md
     - assets/licenses/SAM-LICENSE.txt
+  fonts:
+    - family: ExpletusSans
+      fonts:
+        - asset: assets/fonts/ExpletusSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/ExpletusSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/ExpletusSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/ExpletusSans-Bold.ttf
+          weight: 700

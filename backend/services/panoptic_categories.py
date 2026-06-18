@@ -67,6 +67,8 @@ def category_is_thing(builder_data: dict[str, Any], category_id: int) -> bool:
     if category_id in thing_ids:
         return True
     for category in builder_data.get("categories") or []:
+        if not isinstance(category, dict):
+            continue
         if int(category["id"]) != category_id:
             continue
         isthing = category.get("isthing")
@@ -80,6 +82,8 @@ def sync_panoptic_metadata(builder_data: dict[str, Any]) -> None:
     thing_ids = _thing_id_set(builder_data)
     stuff_ids = _stuff_id_set(builder_data)
     for category in builder_data.get("categories") or []:
+        if not isinstance(category, dict):
+            continue
         category_id = int(category["id"])
         if category_id in stuff_ids:
             category["isthing"] = 0

@@ -95,7 +95,7 @@ class AnnotationService:
         scope = AnnotationService._export_format_scope(payload, paths, builder.data)
         stored = list((builder.data.get("info") or {}).get("export_formats") or [])
         source = requested if requested is not None else stored
-        return normalize_export_formats(source or None, **scope)
+        return normalize_export_formats(source, **scope)
 
     def _ensure_all_category_colors(
         self,

@@ -3,8 +3,9 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/core/prompt_text.dart';
 import 'package:autolabel/core/category_colors.dart';
+import 'package:autolabel/core/constants.dart';
 import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/models/create_dataset_mode.dart';
@@ -59,8 +60,10 @@ class AppStateProvider extends ChangeNotifier {
   String _thingsPrompt = '';
   String _stuffPrompt = '';
   int _totalImages = 10;
+  bool _labelFolderAllImages = true;
+  int _labelFolderMaxImages = 50;
   String _pipelineMode = 'instance';
-  List<String> _exportFormats = AppConstants.defaultExportFormatsForPipelineMode('instance');
+  List<String> _exportFormats = const [];
   String? _outputDir;
   bool _labelImagesEnabled = false;
   CreateDatasetMode _createDatasetMode = CreateDatasetMode.download;
@@ -124,6 +127,8 @@ class AppStateProvider extends ChangeNotifier {
   bool get isRunningAgent => _isRunningAgent;
   bool get canStopAgentDownload =>
       _isRunningAgent && _progress.phase == AgentPhase.mining;
+  bool get canStopLabeling =>
+      _isRunningAgent && _progress.phase == AgentPhase.labeling;
   bool get agentStopPending => _agentStopPending;
   String? get statusMessage => _statusMessage;
   AgentProgress get progress => _progress;
@@ -158,6 +163,8 @@ class AppStateProvider extends ChangeNotifier {
   String get thingsPrompt => _thingsPrompt;
   String get stuffPrompt => _stuffPrompt;
   int get totalImages => _totalImages;
+  bool get labelFolderAllImages => _labelFolderAllImages;
+  int get labelFolderMaxImages => _labelFolderMaxImages;
   CreateDatasetMode get createDatasetMode => _createDatasetMode;
   String? get inputFolder => _inputFolder;
   List<RetrievalSourceOption> get retrievalSources =>
@@ -855,7 +862,9 @@ class AppStateProvider extends ChangeNotifier {
       segmentationModel: value == 'none' ? null : value,
     );
     _syncEngineConfig();
-    if (_editorReady && _editorAnnotationMode == EditorAnnotationMode.segmentation) {
+    if (!_isRunningAgent &&
+        _editorReady &&
+        _editorAnnotationMode == EditorAnnotationMode.segmentation) {
       unawaited(_preloadSamModel());
     }
     notifyListeners();
@@ -878,6 +887,16 @@ class AppStateProvider extends ChangeNotifier {
 
   void setTotalImages(int value) {
     _totalImages = value.clamp(1, 9999);
+    notifyListeners();
+  }
+
+  void setLabelFolderAllImages(bool value) {
+    _labelFolderAllImages = value;
+    notifyListeners();
+  }
+
+  void setLabelFolderMaxImages(int value) {
+    _labelFolderMaxImages = value.clamp(1, 99999);
     notifyListeners();
   }
 
@@ -919,14 +938,8 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void _applyLoadedExportFormats(List<String> formats) {
-    final allowed = AppConstants.exportFormatsForPipelineMode(_pipelineMode);
-    final filtered = formats.where(allowed.contains).toList();
-    if (filtered.isNotEmpty) {
-      _exportFormats = filtered;
-    } else if (allowed.isNotEmpty) {
-      _exportFormats =
-          AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
-    }
+    // Keep checkboxes off unless the user toggles them explicitly.
+    _exportFormats = const [];
   }
 
   Future<void> syncExportedLabels() async {
@@ -1190,7 +1203,7 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final duplicate = _editorCategories.any(
-      (category) => category.name.toLowerCase() == trimmed.toLowerCase(),
+      (category) => normalizeClassName(category.name) == normalizeClassName(trimmed),
     );
     if (duplicate) {
       _flashEditorToast('Class already exists: $trimmed');
@@ -1263,7 +1276,7 @@ class AppStateProvider extends ChangeNotifier {
     final duplicate = _editorCategories.any(
       (category) =>
           category.id != categoryId &&
-          category.name.toLowerCase() == trimmed.toLowerCase(),
+          normalizeClassName(category.name) == normalizeClassName(trimmed),
     );
     if (duplicate) {
       _flashEditorToast('Class already exists: $trimmed');
@@ -1556,6 +1569,22 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> stopLabeling() async {
+    if (!canStopLabeling || _agentStopPending) {
+      return;
+    }
+
+    _agentStopPending = true;
+    _statusMessage = 'Stopping labeling...';
+    notifyListeners();
+
+    try {
+      await _webSocketService.stopAgent();
+    } catch (_) {
+      // Pipeline keeps running until the backend finishes the current image.
+    }
+  }
+
   Future<void> runLabelFolder() async {
     if (!_backendReady || _isRunningAgent) {
       return;
@@ -1609,9 +1638,31 @@ class AppStateProvider extends ChangeNotifier {
       } else {
         pipelinePayload['output_dir'] = folder;
       }
+      if (!_labelFolderAllImages) {
+        pipelinePayload['max_images'] = _labelFolderMaxImages;
+      }
 
+      var sawPipelineResult = false;
       await for (final event in _webSocketService.runPipeline(pipelinePayload)) {
+        if (event['type'] == 'pipeline_result') {
+          sawPipelineResult = true;
+        }
         await _handlePipelineEvent(event);
+        notifyListeners();
+      }
+
+      if (!sawPipelineResult &&
+          _progress.target > 0 &&
+          _progress.current >= _progress.target &&
+          _progress.phase == AgentPhase.error &&
+          _progress.message == 'Backend connection closed') {
+        await _handlePipelineEvent({
+          'type': 'pipeline_result',
+          'status': 'completed',
+          'images_processed': _progress.current,
+          'images_skipped': 0,
+          if (_activeProject != null) 'project_id': _activeProject!.id,
+        });
         notifyListeners();
       }
     } catch (error) {
@@ -1624,6 +1675,7 @@ class AppStateProvider extends ChangeNotifier {
       _statusMessage = 'Labeling failed: $error';
     } finally {
       _isRunningAgent = false;
+      _agentStopPending = false;
       notifyListeners();
     }
   }
@@ -2422,9 +2474,6 @@ class AppStateProvider extends ChangeNotifier {
         _annotationsFileName = null;
         _annotationsLoading = true;
         _annotationLoadGeneration++;
-        if (_editorAnnotationMode == EditorAnnotationMode.segmentation) {
-          unawaited(_preloadSamModel());
-        }
         final firstImage = _datasetImageSlots.first;
         if (firstImage != null) {
           final generation = _annotationLoadGeneration;
@@ -2440,13 +2489,12 @@ class AppStateProvider extends ChangeNotifier {
         }
       }
 
-      final imported = response['imported_yolo'] == true;
       final migrated = response['migrated_annotations'] == true;
-      _statusMessage = migrated
-          ? 'Moved annotations.json to private project storage'
-          : imported
-              ? 'Loaded $_datasetTotalCount images (imported YOLO labels)'
-              : 'Loaded $_datasetTotalCount images';
+      if (migrated) {
+        _flashEditorToast('Moved annotations.json to private project storage');
+      } else {
+        _statusMessage = null;
+      }
     } catch (error) {
       _editorReady = false;
       _datasetImageSlots = [];
@@ -2605,13 +2653,12 @@ class AppStateProvider extends ChangeNotifier {
         target: _totalImages,
         message: event['message'] as String?,
       );
-      _statusMessage = event['message'] as String? ?? 'Unknown error';
+      _statusMessage = null;
       return;
     }
 
     if (type == 'agent_progress') {
       final phaseName = event['phase'] as String? ?? 'mining';
-      final status = event['status'] as String? ?? phaseName;
       final phase = switch (phaseName) {
         'labeling' => AgentPhase.labeling,
         'mining' => AgentPhase.mining,
@@ -2625,19 +2672,25 @@ class AppStateProvider extends ChangeNotifier {
             ? event['detail'] as String?
             : event['file_name'] as String?,
       );
-      if (status == 'loading_models') {
-        _statusMessage = event['detail'] as String? ?? 'Loading AI models...';
-      } else if (phase == AgentPhase.mining) {
-        _statusMessage = event['detail'] as String? ??
-            'Mining ${_progress.current}/${_progress.target}';
-      } else {
-        _statusMessage = event['detail'] as String? ??
-            'Labeling ${_progress.current}/${_progress.target}';
-      }
+      _statusMessage = null;
       return;
     }
 
     if (type == 'agent_result') {
+      final resultStatus = event['status'] as String? ?? 'completed';
+      if (resultStatus == 'cancelled') {
+        _progress = AgentProgress(
+          phase: AgentPhase.completed,
+          current: _progress.current,
+          target: _progress.target,
+          detail: event['message'] as String? ?? 'Labeling stopped',
+        );
+        _statusMessage =
+            event['message'] as String? ?? 'Labeling stopped before completion';
+        _agentStopPending = false;
+        return;
+      }
+
       _progress = AgentProgress(
         phase: AgentPhase.completed,
         current: _totalImages,
@@ -2655,12 +2708,10 @@ class AppStateProvider extends ChangeNotifier {
 
   Future<void> _openEditorAfterAgent(Map<String, dynamic> event) async {
     try {
-      _statusMessage = 'Opening editor...';
-      notifyListeners();
       final projectId = event['project_id'] as String?;
       if (projectId != null && _activeProject?.id == projectId) {
-        _statusMessage = 'Dataset ready for project ${_activeProject!.name}';
         _workspace = AppWorkspace.editor;
+        _statusMessage = null;
         await refreshProjects();
         final refreshed = _projects.firstWhere(
           (item) => item.id == projectId,
@@ -2697,12 +2748,11 @@ class AppStateProvider extends ChangeNotifier {
         target: _progress.target,
         message: event['message'] as String?,
       );
-      _statusMessage = event['message'] as String? ?? 'Unknown error';
+      _statusMessage = null;
       return;
     }
 
     if (type == 'pipeline_progress') {
-      final status = event['status'] as String? ?? 'processing';
       _progress = AgentProgress(
         phase: AgentPhase.labeling,
         current: (event['current'] as num?)?.toInt() ?? 0,
@@ -2711,23 +2761,36 @@ class AppStateProvider extends ChangeNotifier {
             ? event['detail'] as String?
             : event['file_name'] as String?,
       );
-      if (status == 'started') {
-        _statusMessage = 'Labeling 0/${_progress.target} images...';
-      } else {
-        _statusMessage = event['detail'] as String? ??
-            'Labeling ${_progress.current}/${_progress.target}';
-      }
+      _statusMessage = null;
       return;
     }
 
     if (type == 'pipeline_result') {
+      final status = event['status'] as String? ?? 'completed';
       final total = (event['images_processed'] as num?)?.toInt() ?? _progress.target;
       final skipped = (event['images_skipped'] as num?)?.toInt() ?? 0;
       final resultMessage = event['message'] as String?;
+
+      if (status == 'cancelled') {
+        _progress = AgentProgress(
+          phase: AgentPhase.completed,
+          current: total,
+          target: _progress.target,
+          detail: resultMessage ?? 'Labeling stopped',
+        );
+        _statusMessage = resultMessage ??
+            (total > 0
+                ? 'Labeling stopped after $total images'
+                : 'Labeling stopped');
+        _agentStopPending = false;
+        return;
+      }
+
       _progress = AgentProgress(
         phase: AgentPhase.completed,
         current: total,
         target: total,
+        detail: resultMessage ?? 'Labels saved',
       );
       final projectId = event['project_id'] as String?;
       if (projectId != null && _activeProject?.id == projectId) {
@@ -2737,13 +2800,7 @@ class AppStateProvider extends ChangeNotifier {
                 : 'Labels saved to project ${_activeProject!.name}');
         if (total > 0) {
           _workspace = AppWorkspace.editor;
-          await refreshProjects();
-          final refreshed = _projects.firstWhere(
-            (item) => item.id == projectId,
-            orElse: () => _activeProject!,
-          );
-          _activeProject = refreshed;
-          await _loadEditorDataset(refreshed.toPayload());
+          unawaited(_openEditorAfterLabeling(projectId: projectId));
         }
       } else if (_inputFolder != null) {
         _statusMessage = resultMessage ??
@@ -2753,10 +2810,39 @@ class AppStateProvider extends ChangeNotifier {
         if (total > 0) {
           _editorFolder = _inputFolder;
           _workspace = AppWorkspace.editor;
-          await _loadEditorDataset({'output_dir': _inputFolder!});
+          unawaited(_openEditorAfterLabeling(folder: _inputFolder));
         }
       }
       return;
+    }
+  }
+
+  Future<void> _openEditorAfterLabeling({
+    String? projectId,
+    String? folder,
+  }) async {
+    _progress = AgentProgress(
+      phase: AgentPhase.completed,
+      current: _progress.current,
+      target: _progress.target,
+      detail: 'Opening editor...',
+    );
+    notifyListeners();
+    try {
+      if (projectId != null) {
+        await refreshProjects();
+        final refreshed = _projects.firstWhere(
+          (item) => item.id == projectId,
+          orElse: () => _activeProject!,
+        );
+        _activeProject = refreshed;
+        await _loadEditorDataset(refreshed.toPayload());
+      } else if (folder != null) {
+        await _loadEditorDataset({'output_dir': folder});
+      }
+    } catch (error) {
+      _statusMessage = 'Labels saved, but editor reload failed: $error';
+      notifyListeners();
     }
   }
 

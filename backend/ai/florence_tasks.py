@@ -52,7 +52,21 @@ def _run_task(
         task=task_key,
         image_size=(image.width, image.height),
     )
-    return parsed.get(task_key, parsed)
+    return _normalize_task_result(parsed, task_key)
+
+
+def _normalize_task_result(parsed: Any, task_key: str) -> dict[str, Any]:
+    """Florence post-processing may return a dict, a string, or a nested value."""
+    if isinstance(parsed, dict):
+        value = parsed.get(task_key, parsed)
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str) and value.strip():
+            return {"labels": [value.strip()]}
+        return {}
+    if isinstance(parsed, str) and parsed.strip():
+        return {"labels": [parsed.strip()]}
+    return {}
 
 
 def phrase_grounding(

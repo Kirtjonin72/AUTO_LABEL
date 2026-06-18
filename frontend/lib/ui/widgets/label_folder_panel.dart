@@ -6,6 +6,7 @@ import 'package:autolabel/ui/widgets/prompt_help_text.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/services/folder_picker_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 class LabelFolderPanel extends StatefulWidget {
@@ -17,6 +18,8 @@ class LabelFolderPanel extends StatefulWidget {
 
 class _LabelFolderPanelState extends State<LabelFolderPanel> {
   late final TextEditingController _folderController;
+  late final TextEditingController _countController;
+  late final FocusNode _countFocusNode;
   final _folderPicker = const FolderPickerService();
   bool _showPromptHelp = false;
 
@@ -24,12 +27,23 @@ class _LabelFolderPanelState extends State<LabelFolderPanel> {
   void initState() {
     super.initState();
     _folderController = TextEditingController();
+    _countController = TextEditingController();
+    _countFocusNode = FocusNode();
   }
 
   @override
   void dispose() {
     _folderController.dispose();
+    _countController.dispose();
+    _countFocusNode.dispose();
     super.dispose();
+  }
+
+  void _syncCountController(int value) {
+    final text = value.toString();
+    if (_countController.text != text) {
+      _countController.text = text;
+    }
   }
 
   @override
@@ -42,6 +56,7 @@ class _LabelFolderPanelState extends State<LabelFolderPanel> {
         _folderController.text != state.inputFolder) {
       _folderController.text = state.inputFolder!;
     }
+    _syncCountController(state.labelFolderMaxImages);
 
     return Card(
       child: Padding(
@@ -66,7 +81,7 @@ class _LabelFolderPanelState extends State<LabelFolderPanel> {
                   ? Padding(
                       padding: const EdgeInsets.only(top: 12, bottom: 14),
                       child: InfoCallout(
-                        text: promptHelpText(state, showMiningPrompt: false),
+                        text: labelFolderHelpText(state),
                         showIcon: false,
                       ),
                     )
@@ -96,20 +111,86 @@ class _LabelFolderPanelState extends State<LabelFolderPanel> {
               label: const Text('Browse folder'),
             ),
             const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: state.backendReady && !running ? state.runLabelFolder : null,
-              icon: running
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.auto_awesome),
-              label: Text(running ? 'Labeling...' : 'Label folder'),
-              style: FilledButton.styleFrom(
-                backgroundColor: EditorTheme.accent,
-                foregroundColor: Colors.white,
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Label entire folder'),
+              subtitle: Text(
+                state.labelFolderAllImages
+                    ? 'Every unlabeled image in the folder will be processed'
+                    : 'Only the first N unlabeled images (sorted by name)',
               ),
+              value: state.labelFolderAllImages,
+              onChanged: running
+                  ? null
+                  : (value) => state.setLabelFolderAllImages(value),
+            ),
+            if (!state.labelFolderAllImages) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _countController,
+                focusNode: _countFocusNode,
+                enabled: !running,
+                decoration: const InputDecoration(
+                  labelText: 'Images to label',
+                  hintText: '50',
+                  border: OutlineInputBorder(),
+                ),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (value) {
+                  final parsed = int.tryParse(value);
+                  if (parsed != null) {
+                    state.setLabelFolderMaxImages(parsed);
+                  }
+                },
+                onEditingComplete: () {
+                  final parsed = int.tryParse(_countController.text);
+                  if (parsed != null) {
+                    state.setLabelFolderMaxImages(parsed);
+                  } else {
+                    _syncCountController(state.labelFolderMaxImages);
+                  }
+                  _countFocusNode.unfocus();
+                },
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed:
+                        state.backendReady && !running ? state.runLabelFolder : null,
+                    icon: running
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome),
+                    label: Text(running ? 'Labeling...' : 'Label folder'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: EditorTheme.accent,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+                if (state.canStopLabeling) ...[
+                  const SizedBox(width: 12),
+                  OutlinedButton.icon(
+                    onPressed:
+                        state.agentStopPending ? null : state.stopLabeling,
+                    icon: Icon(
+                      state.agentStopPending
+                          ? Icons.hourglass_top
+                          : Icons.stop,
+                    ),
+                    label: Text(
+                      state.agentStopPending ? 'Stopping...' : 'Stop',
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from backend.ai.factory import AIEngineFactory
 from backend.ai.florence_tasks import Detection, numpy_rgb_to_pil, open_vocabulary_detection, phrase_grounding
 from backend.pipelines.io import save_pipeline_image
 from backend.export.coco_builder import CocoBuilder
+from backend.pipelines.categories import category_id_for_label
 from backend.pipelines.detection_prompts import detection_prompt_variants
 from backend.pipelines.prompts import prompts_for_request
 from backend.services.types import PipelineRequest
@@ -14,19 +16,11 @@ from backend.utils.image_io import load_bgr_image, load_rgb_image
 
 def _resolve_categories(request: PipelineRequest) -> list[dict[str, Any]]:
     if request.classes:
-        return [{"id": int(c["id"]), "name": str(c["name"])} for c in request.classes]
+        return [copy.deepcopy(category) for category in request.classes]
     prompts = prompts_for_request(request)
     if prompts:
         return [{"id": index + 1, "name": name} for index, name in enumerate(prompts)]
     raise ValueError("Provide at least one class or a prompt")
-
-
-def _category_id_for_label(categories: list[dict[str, Any]], label: str) -> int:
-    normalized = label.strip().lower()
-    for cat in categories:
-        if str(cat["name"]).strip().lower() == normalized:
-            return int(cat["id"])
-    return int(categories[0]["id"])
 
 
 def _detections_for_prompt(
@@ -78,7 +72,7 @@ def run_detection_pipeline(
         for det in detections:
             x1, y1, x2, y2 = det.bbox_xyxy
             bbox = [float(x1), float(y1), float(x2 - x1), float(y2 - y1)]
-            category_id = _category_id_for_label(categories, det.label)
+            category_id = category_id_for_label(categories, det.label)
             builder.add_annotation(
                 image_id=image_id,
                 category_id=category_id,

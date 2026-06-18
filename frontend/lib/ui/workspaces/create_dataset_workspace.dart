@@ -75,13 +75,15 @@ class CreateDatasetWorkspace extends StatelessWidget {
           ],
         );
 
-        final engineColumn = const Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            EngineConfigPanel(),
-            SizedBox(height: 16),
-            ExportFormatPanel(),
-          ],
+        final engineColumn = SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: const [
+              EngineConfigPanel(),
+              SizedBox(height: 16),
+              ExportFormatPanel(),
+            ],
+          ),
         );
 
         final engineOnRight = state.labelImagesEnabled;

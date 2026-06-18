@@ -27,10 +27,11 @@ class PipelineRequest:
     folder_path: str | None = None
     video_path: str | None = None
     frame_stride: int = 1
-    export_formats: list[str] = field(default_factory=lambda: ["yolo"])
+    export_formats: list[str] = field(default_factory=list)
     in_place: bool = False
     project_id: str | None = None
     annotations_path: str | None = None
+    max_images: int | None = None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "PipelineRequest":
@@ -54,20 +55,31 @@ class PipelineRequest:
             or (folder_path and _same_path(str(folder_path), output_dir))
         )
 
+        max_images_raw = payload.get("max_images")
+        max_images: int | None = None
+        if max_images_raw is not None:
+            try:
+                parsed = int(max_images_raw)
+                if parsed > 0:
+                    max_images = parsed
+            except (TypeError, ValueError):
+                max_images = None
+
         return cls(
             pipeline_mode=payload.get("pipeline_mode", "instance"),
             output_dir=output_dir,
-            prompt=str(payload.get("prompt", "")),
-            things_prompt=str(payload.get("things_prompt", "")),
-            stuff_prompt=str(payload.get("stuff_prompt", "")),
+            prompt=str(payload.get("prompt", "")).strip(),
+            things_prompt=str(payload.get("things_prompt", "")).strip(),
+            stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
             classes=list(payload.get("classes") or []),
             engine_config=dict(payload.get("engine_config") or {}),
             image_paths=list(payload.get("image_paths") or []),
             folder_path=folder_path,
             video_path=payload.get("video_path"),
             frame_stride=int(payload.get("frame_stride", 1)),
-            export_formats=list(payload.get("export_formats") or ["yolo"]),
+            export_formats=list(payload.get("export_formats") or []),
             in_place=in_place,
             project_id=str(project_id) if project_id else None,
             annotations_path=annotations_path,
+            max_images=max_images,
         )

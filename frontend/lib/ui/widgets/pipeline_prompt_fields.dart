@@ -2,7 +2,6 @@ import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
 class PipelinePromptFields extends StatelessWidget {
   const PipelinePromptFields({
     super.key,

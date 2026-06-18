@@ -16,6 +16,14 @@ class SegmentMask:
     label: str | None = None
 
 
+def _ensure_rgb_uint8(image_rgb: np.ndarray) -> np.ndarray:
+    if image_rgb.dtype != np.uint8:
+        image_rgb = np.clip(image_rgb, 0, 255).astype(np.uint8)
+    if not image_rgb.flags.c_contiguous:
+        image_rgb = np.ascontiguousarray(image_rgb)
+    return image_rgb
+
+
 def segment_from_boxes(
     handle: Sam2ModelHandle,
     image_rgb: np.ndarray,
@@ -27,7 +35,7 @@ def segment_from_boxes(
     predictor = handle.predictor
     assert predictor is not None
 
-    predictor.set_image(image_rgb)
+    predictor.set_image(_ensure_rgb_uint8(image_rgb))
     box_array = np.array(boxes_xyxy, dtype=np.float32)
     with torch.inference_mode():
         masks, _, _ = predictor.predict(
@@ -54,7 +62,7 @@ def segment_from_points(
     predictor = handle.predictor
     assert predictor is not None
 
-    predictor.set_image(image_rgb)
+    predictor.set_image(_ensure_rgb_uint8(image_rgb))
     coords = np.array(points_xy, dtype=np.float32)
     point_labels = np.array(labels, dtype=np.int32)
 
@@ -75,19 +83,8 @@ def automatic_masks(
     handle: Sam2ModelHandle,
     image_rgb: np.ndarray,
 ) -> list[SegmentMask]:
-    from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
-
-    predictor = handle.predictor
-    assert predictor is not None
-
-    generator = SAM2AutomaticMaskGenerator(
-        predictor.model,
-        points_per_side=12,
-        pred_iou_thresh=0.86,
-        stability_score_thresh=0.92,
-        min_mask_region_area=100,
-    )
-    raw_masks = generator.generate(image_rgb)
+    image_rgb = _ensure_rgb_uint8(image_rgb)
+    raw_masks = handle.get_mask_generator().generate(image_rgb)
     segments: list[SegmentMask] = []
     for item in raw_masks:
         mask = item["segmentation"].astype(np.uint8)

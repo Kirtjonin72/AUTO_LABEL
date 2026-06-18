@@ -48,8 +48,11 @@ def _segment_id_for_category(category_id: int, instance_index: int = 0) -> int:
 
 
 def _panoptic_category_sets(coco: dict[str, Any]) -> tuple[set[int], set[int]]:
-    info = coco.get("info") or {}
-    panoptic = info.get("panoptic") or {}
+    info = coco.get("info")
+    info_dict = info if isinstance(info, dict) else {}
+    panoptic = info_dict.get("panoptic") or {}
+    if not isinstance(panoptic, dict):
+        panoptic = {}
     things = {int(v) for v in panoptic.get("things_category_ids") or []}
     stuff = {int(v) for v in panoptic.get("stuff_category_ids") or []}
     if things or stuff:
@@ -58,16 +61,16 @@ def _panoptic_category_sets(coco: dict[str, Any]) -> tuple[set[int], set[int]]:
     things = {
         int(cat["id"])
         for cat in categories
-        if int(cat.get("isthing", 1)) != 0
+        if isinstance(cat, dict) and int(cat.get("isthing", 1)) != 0
     }
     stuff = {
         int(cat["id"])
         for cat in categories
-        if int(cat.get("isthing", 1)) == 0
+        if isinstance(cat, dict) and int(cat.get("isthing", 1)) == 0
     }
     if things or stuff:
         return things, stuff
-    all_ids = {int(cat["id"]) for cat in categories}
+    all_ids = {int(cat["id"]) for cat in categories if isinstance(cat, dict)}
     return all_ids, set()
 
 
