@@ -23,6 +23,7 @@ class LabelCanvas extends StatefulWidget {
     required this.annotationMode,
     required this.tool,
     required this.activeClassColor,
+    this.categoryColors = const {},
     required this.brushRadius,
     required this.onCreateBox,
     required this.onSamPointClick,
@@ -44,6 +45,7 @@ class LabelCanvas extends StatefulWidget {
   final EditorAnnotationMode annotationMode;
   final EditorInteractionTool tool;
   final Color activeClassColor;
+  final Map<int, Color> categoryColors;
   final int brushRadius;
   final ValueChanged<List<double>>? onCreateBox;
   final ValueChanged<Offset>? onSamPointClick;
@@ -602,6 +604,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
                                 annotations: widget.annotations,
                                 renderMode: widget.annotationMode,
                                 pathCache: _pathCache,
+                                categoryColors: widget.categoryColors,
                                 draftBoxNorm: _draftBoxNorm(),
                                 draftColor: widget.activeClassColor,
                                 imageSize: _imageSize,

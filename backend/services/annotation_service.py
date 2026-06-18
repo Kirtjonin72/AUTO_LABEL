@@ -28,6 +28,11 @@ from backend.utils.coords import (
 from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
 from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.services.category_colors import (
+    assert_color_available,
+    ensure_category_color,
+    normalize_color_hex,
+)
 from backend.services.panoptic_categories import (
     is_panoptic_context,
     parse_category_kind,
@@ -91,6 +96,23 @@ class AnnotationService:
         stored = list((builder.data.get("info") or {}).get("export_formats") or [])
         source = requested if requested is not None else stored
         return normalize_export_formats(source or None, **scope)
+
+    def _ensure_all_category_colors(
+        self,
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+        *,
+        persist: bool = False,
+    ) -> None:
+        categories = builder.data.get("categories") or []
+        changed = False
+        for category in categories:
+            before = category.get("color")
+            ensure_category_color(category, categories)
+            if category.get("color") != before:
+                changed = True
+        if changed and persist:
+            self._annotation_store.schedule_save(paths, builder)
 
     @staticmethod
     def _images_dir_fingerprint(images_dir: Path) -> tuple[int, int]:
@@ -257,6 +279,7 @@ class AnnotationService:
         has_images_dir = paths.images_dir is not None and paths.images_dir.is_dir()
         if not has_images_dir:
             builder = self._load_or_create_builder(paths)
+            self._ensure_all_category_colors(paths, builder, persist=True)
             mode = infer_annotation_mode(builder.data)
             annotation_count = len(builder.data.get("annotations") or [])
             export_scope = self._export_format_scope(payload, paths, builder.data)
@@ -304,6 +327,7 @@ class AnnotationService:
             paths,
             sync=offset == 0,
         )
+        self._ensure_all_category_colors(paths, builder, persist=offset == 0)
         session = self._sessions[self._session_key(paths)]
         index = self._dataset_index_for_session(
             paths,
@@ -1594,7 +1618,9 @@ class AnnotationService:
         category = {"id": next_id, "name": normalized}
         if is_panoptic_context(payload, project_id=paths.project_id):
             category["isthing"] = 1 if is_thing else 0
-        builder.data.setdefault("categories", []).append(category)
+        categories = builder.data.setdefault("categories", [])
+        categories.append(category)
+        ensure_category_color(category, categories)
         if is_panoptic_context(payload, project_id=paths.project_id):
             register_category_kind(builder.data, next_id, is_thing=is_thing)
         self._save_edits(paths, builder, flush=True)
@@ -1637,6 +1663,40 @@ class AnnotationService:
         return {
             "type": "category_renamed",
             "category": {"id": category_id, "name": normalized},
+            "categories": (
+                public_categories(builder.data)
+                if is_panoptic_context(payload, project_id=paths.project_id)
+                else builder.data.get("categories") or []
+            ),
+        }
+
+    def set_category_color(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        category_id = int(payload["category_id"])
+        color_hex = normalize_color_hex(str(payload.get("color") or ""))
+        if color_hex is None:
+            raise ValueError("Color is required (#RRGGBB)")
+
+        builder, _, _ = self._ensure_dataset(paths)
+        categories = builder.data.get("categories") or []
+        target = next(
+            (category for category in categories if int(category["id"]) == category_id),
+            None,
+        )
+        if target is None:
+            raise ValueError(f"Category not found: {category_id}")
+
+        assert_color_available(categories, color_hex, category_id=category_id)
+        target["color"] = color_hex
+        self._save_edits(paths, builder, flush=True)
+
+        return {
+            "type": "category_color_updated",
+            "category": {
+                "id": category_id,
+                "name": str(target.get("name") or ""),
+                "color": color_hex,
+            },
             "categories": (
                 public_categories(builder.data)
                 if is_panoptic_context(payload, project_id=paths.project_id)

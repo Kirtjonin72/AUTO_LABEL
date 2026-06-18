@@ -654,6 +654,22 @@ class BackendWebSocketService {
     );
   }
 
+  Future<Map<String, dynamic>> setCategoryColor({
+    required Map<String, dynamic> datasetPayload,
+    required int categoryId,
+    required String colorHex,
+  }) {
+    return request(
+      'set_category_color',
+      {
+        ...datasetPayload,
+        'category_id': categoryId,
+        'color': colorHex,
+      },
+      acceptTypes: ['category_color_updated'],
+    );
+  }
+
   Future<Map<String, dynamic>> deleteCategory({
     required Map<String, dynamic> datasetPayload,
     required int categoryId,

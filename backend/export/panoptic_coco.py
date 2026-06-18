@@ -28,7 +28,7 @@ from backend.export.raster import annotation_binary_mask, build_instance_masks
 _SEGMENT_ID_BASE = 1000
 
 
-def encode_panoptic_id(segment_id: int) -> tuple[int, int, int]:
+def _encode_panoptic_id(segment_id: int) -> tuple[int, int, int]:
     """Map a segment ID to the RGB triplet stored in the PNG."""
     segment_id = int(segment_id)
     if segment_id <= 0:
@@ -39,12 +39,7 @@ def encode_panoptic_id(segment_id: int) -> tuple[int, int, int]:
     return red, green, blue
 
 
-def decode_panoptic_id(red: int, green: int, blue: int) -> int:
-    """Recover the segment ID from an RGB triplet."""
-    return int(red) + int(green) * 256 + int(blue) * 65536
-
-
-def segment_id_for_category(category_id: int, instance_index: int = 0) -> int:
+def _segment_id_for_category(category_id: int, instance_index: int = 0) -> int:
     """Common panopticapi-style ID: category * 1000 + instance (0 for merged stuff)."""
     segment_id = int(category_id) * _SEGMENT_ID_BASE + int(instance_index)
     if segment_id <= 0:
@@ -111,7 +106,7 @@ def export_coco_to_panoptic(
                     f"Duplicate panoptic segment id {segment_id} in image {image_id}"
                 )
             used_segment_ids.add(segment_id)
-            rgb[mask > 0] = encode_panoptic_id(segment_id)
+            rgb[mask > 0] = _encode_panoptic_id(segment_id)
             segments_info.append(
                 {
                     "id": segment_id,
@@ -140,7 +135,7 @@ def export_coco_to_panoptic(
                     cv2.bitwise_or(class_mask, mask, dst=class_mask)
             if not class_mask.any():
                 continue
-            segment_id = segment_id_for_category(category_id, instance_index=0)
+            segment_id = _segment_id_for_category(category_id, instance_index=0)
             _paint_segment(
                 class_mask,
                 segment_id=segment_id,
@@ -156,7 +151,7 @@ def export_coco_to_panoptic(
                 continue
             instance_index = thing_instance_by_category.get(category_id, 0) + 1
             thing_instance_by_category[category_id] = instance_index
-            segment_id = segment_id_for_category(category_id, instance_index=instance_index)
+            segment_id = _segment_id_for_category(category_id, instance_index=instance_index)
             _paint_segment(
                 mask,
                 segment_id=segment_id,

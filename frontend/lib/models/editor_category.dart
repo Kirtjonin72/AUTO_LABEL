@@ -1,4 +1,4 @@
-import 'package:autolabel/core/editor_theme.dart';
+import 'package:autolabel/core/category_colors.dart';
 import 'package:flutter/material.dart';
 
 class EditorCategory {
@@ -6,13 +6,15 @@ class EditorCategory {
     required this.id,
     required this.name,
     this.isThing = true,
+    this.colorHex,
   });
 
   final int id;
   final String name;
   final bool isThing;
+  final String? colorHex;
 
-  Color get color => EditorTheme.colorForCategory(id);
+  Color get color => CategoryColors.resolve(id: id, hex: colorHex);
 
   factory EditorCategory.fromJson(Map<String, dynamic> json) {
     final isthing = json['isthing'];
@@ -25,6 +27,7 @@ class EditorCategory {
       id: (json['id'] as num).toInt(),
       name: json['name'] as String? ?? 'object',
       isThing: isThing,
+      colorHex: CategoryColors.normalizeHex(json['color'] as String?),
     );
   }
 }

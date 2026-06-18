@@ -217,6 +217,12 @@ def handle_annotation_command(
         except ValueError as exc:
             return {"type": "error", "message": str(exc)}
 
+    if command == "set_category_color":
+        try:
+            return annotations.set_category_color(payload)
+        except ValueError as exc:
+            return {"type": "error", "message": str(exc)}
+
     if command == "delete_category":
         try:
             return annotations.delete_category(payload)

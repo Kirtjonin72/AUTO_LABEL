@@ -17,28 +17,12 @@ from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.dataset_paths import DatasetPaths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
 from backend.export.registry import DEFAULT_FORMATS_BY_PIPELINE_MODE, YOLO
+from backend.services.pipeline_mode import (
+    annotation_mode_for_pipeline,
+    normalize_pipeline_mode,
+)
 from backend.services.panoptic_categories import initial_panoptic_annotations_info
 from backend.utils.image_io import list_sorted_images
-
-PIPELINE_MODES = frozenset({"detection", "instance", "semantic", "panoptic"})
-
-
-def normalize_pipeline_mode(
-    pipeline_mode: str | None = None,
-    *,
-    annotation_mode: str | None = None,
-) -> str:
-    normalized = str(pipeline_mode or "").strip().lower()
-    if normalized in PIPELINE_MODES:
-        return normalized
-    legacy = str(annotation_mode or "").strip().lower()
-    if legacy == "segmentation":
-        return "instance"
-    return "detection"
-
-
-def annotation_mode_for_pipeline(pipeline_mode: str) -> str:
-    return "bbox" if pipeline_mode == "detection" else "segmentation"
 
 
 def _utc_now() -> str:

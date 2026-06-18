@@ -10,6 +10,7 @@ class AnnotationOverlayPainter extends CustomPainter {
     required this.annotations,
     required this.renderMode,
     this.pathCache,
+    this.categoryColors = const {},
     this.draftBoxNorm,
     this.draftColor = EditorTheme.accent,
     this.imageSize = Size.zero,
@@ -23,6 +24,7 @@ class AnnotationOverlayPainter extends CustomPainter {
   final List<LabelAnnotation> annotations;
   final EditorAnnotationMode renderMode;
   final AnnotationPathCache? pathCache;
+  final Map<int, Color> categoryColors;
   final List<double>? draftBoxNorm;
   final Color draftColor;
   final Size imageSize;
@@ -31,6 +33,9 @@ class AnnotationOverlayPainter extends CustomPainter {
   final bool activeStrokeIsEraser;
   final Offset? pendingSamPoint;
   final Color pendingSamColor;
+
+  Color _colorForCategory(int categoryId) =>
+      categoryColors[categoryId] ?? EditorTheme.colorForCategory(categoryId);
 
   Offset _toDisplay(Offset imagePoint, Size canvasSize) {
     if (imageSize.width <= 0 || imageSize.height <= 0) {
@@ -115,13 +120,13 @@ class AnnotationOverlayPainter extends CustomPainter {
       canvas.save();
       canvas.scale(scaleX, scaleY);
       for (final entry in pathsByCategory.entries) {
-        final color = EditorTheme.colorForCategory(entry.key);
+        final color = _colorForCategory(entry.key);
         BrushStrokePainter.paintMaskPaths(canvas, entry.value, color);
       }
       canvas.restore();
     } else {
       for (final annotation in annotations) {
-        final color = EditorTheme.colorForCategory(annotation.categoryId);
+        final color = _colorForCategory(annotation.categoryId);
         if (annotation.bboxNorm.length >= 4) {
           bboxStroke.color = color;
           maskFill.color = color.withValues(alpha: 0.22);
@@ -236,6 +241,7 @@ class AnnotationOverlayPainter extends CustomPainter {
     return oldDelegate.annotations != annotations ||
         oldDelegate.renderMode != renderMode ||
         oldDelegate.pathCache != pathCache ||
+        oldDelegate.categoryColors != categoryColors ||
         oldDelegate.draftBoxNorm != draftBoxNorm ||
         oldDelegate.draftColor != draftColor ||
         oldDelegate.imageSize != imageSize ||

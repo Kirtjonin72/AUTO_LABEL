@@ -2,6 +2,7 @@ import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/editor_category.dart';
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
+import 'package:autolabel/ui/editor/category_color_picker.dart';
 import 'package:autolabel/ui/editor/confirm_delete_image.dart';
 import 'package:autolabel/ui/editor/delete_image_button.dart';
 import 'package:autolabel/ui/editor/editor_tool_rail.dart';
@@ -230,15 +231,34 @@ Widget _buildCategoryTile(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
             children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: category.color,
-                  shape: BoxShape.circle,
+              Tooltip(
+                message: 'Change class color',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: state.editorReady
+                        ? () => _pickCategoryColor(context, state, category)
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: category.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: EditorTheme.border,
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
               Expanded(
                 child: Text(
                   '$hotkeyLabel${category.name}',
@@ -291,6 +311,29 @@ Widget _buildCategoryTile(
   );
 }
 
+Future<void> _pickCategoryColor(
+  BuildContext context,
+  AppStateProvider state,
+  EditorCategory category,
+) async {
+  final taken = state.editorCategories
+      .where((entry) => entry.id != category.id)
+      .map((entry) => entry.color)
+      .toSet();
+  final picked = await showCategoryColorPicker(
+    context,
+    current: category.color,
+    takenColors: taken,
+  );
+  if (picked == null || !context.mounted) {
+    return;
+  }
+  await context.read<AppStateProvider>().setEditorCategoryColor(
+        category.id,
+        picked,
+      );
+}
+
 class _PanopticClassSections extends StatelessWidget {
   const _PanopticClassSections({required this.state});
 
@@ -304,6 +347,15 @@ class _PanopticClassSections extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text(
+          state.editorCategories.length <= 9
+              ? 'Classes [1-9]'
+              : 'Classes [1-9 hotkeys]',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: EditorTheme.muted,
+              ),
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
@@ -943,6 +995,7 @@ class _EditorStage extends StatelessWidget {
               annotationMode: state.editorAnnotationMode,
               tool: state.interactionTool,
               activeClassColor: state.activeCategory.color,
+              categoryColors: state.editorCategoryColors,
               brushRadius: brushRadius,
               inputBlocked: state.samProcessing,
               samLoading: state.samProcessing,

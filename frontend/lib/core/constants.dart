@@ -124,17 +124,6 @@ class AppConstants {
         'IDs match segments_info in panoptic.json.',
   };
 
-  /// Legacy combined labels (name + description).
-  static const exportFormatLabels = {
-    'yolo': 'YOLO TXT — bbox or polygon lines per image',
-    'voc': 'Pascal VOC XML — pixel bboxes per image',
-    'semantic_png': 'Semantic PNG — white masks in semantic_masks/',
-    'rle': 'RLE JSON — compressed masks in annotations_rle.json',
-    'panoptic_coco': 'COCO Panoptic — RGB-encoded segment IDs + panoptic.json',
-  };
-
-  static String exportFormatLabel(String id) => exportFormatLabels[id] ?? id;
-
   static String exportFormatShortLabel(String id) =>
       exportFormatShortLabels[id] ?? id;
 
@@ -155,26 +144,13 @@ class AppConstants {
     'panoptic': ['panoptic_coco'],
   };
 
-  static const exportFormatsByEditorMode = {
-    'bbox': ['yolo', 'voc'],
-    'segmentation': ['yolo', 'rle', 'semantic_png'],
-  };
-
   static List<String> exportFormatsForPipelineMode(String mode) =>
       List<String>.from(exportFormatsByPipelineMode[mode] ?? const ['yolo']);
-
-  static List<String> exportFormatsForProjectAnnotationMode(String mode) =>
-      exportFormatsForPipelineMode(
-        mode == 'segmentation' ? 'instance' : 'detection',
-      );
 
   static List<String> defaultExportFormatsForPipelineMode(String mode) =>
       List<String>.from(
         defaultExportFormatsByPipelineMode[mode] ?? const ['yolo'],
       );
-
-  static List<String> exportFormatsForEditorMode(String mode) =>
-      List<String>.from(exportFormatsByEditorMode[mode] ?? const ['yolo']);
 
   /// Images fetched per WebSocket page when opening large datasets.
   static const datasetPageSize = 500;

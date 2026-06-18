@@ -5,22 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.config import PROJECTS_DIR
-
-PIPELINE_MODES = frozenset({"detection", "instance", "semantic", "panoptic"})
-
-
-def normalize_pipeline_mode(
-    pipeline_mode: str | None = None,
-    *,
-    annotation_mode: str | None = None,
-) -> str:
-    normalized = str(pipeline_mode or "").strip().lower()
-    if normalized in PIPELINE_MODES:
-        return normalized
-    legacy = str(annotation_mode or "").strip().lower()
-    if legacy == "segmentation":
-        return "instance"
-    return "detection"
+from backend.services.pipeline_mode import normalize_pipeline_mode
 
 
 def resolve_pipeline_mode(

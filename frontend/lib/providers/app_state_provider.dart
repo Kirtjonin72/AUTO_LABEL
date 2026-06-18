@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/core/category_colors.dart';
 import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/models/create_dataset_mode.dart';
@@ -189,6 +190,9 @@ class AppStateProvider extends ChangeNotifier {
   }
   List<EditorCategory> get editorCategories => _editorCategories;
   bool get editorPanopticMode => _activeProject?.pipelineMode == 'panoptic';
+  Map<int, Color> get editorCategoryColors => {
+        for (final category in _editorCategories) category.id: category.color,
+      };
   List<EditorCategory> get editorThingCategories =>
       _editorCategories.where((category) => category.isThing).toList();
   List<EditorCategory> get editorStuffCategories =>
@@ -901,7 +905,7 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applyExistingExportFormats(List<String> formats, String? annotationMode) {
+  void _applyExistingExportFormats(List<String> formats) {
     final allowed = AppConstants.exportFormatsForPipelineMode(_pipelineMode);
     _existingExportFormats =
         formats.where(allowed.contains).toList(growable: false);
@@ -914,10 +918,7 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
-  void _applyLoadedExportFormats(
-    List<String> formats,
-    String? annotationMode,
-  ) {
+  void _applyLoadedExportFormats(List<String> formats) {
     final allowed = AppConstants.exportFormatsForPipelineMode(_pipelineMode);
     final filtered = formats.where(allowed.contains).toList();
     if (filtered.isNotEmpty) {
@@ -981,9 +982,6 @@ class AppStateProvider extends ChangeNotifier {
           (response['existing_export_formats'] as List<dynamic>? ?? formats)
               .map((item) => item.toString())
               .toList(),
-          _editorAnnotationMode == EditorAnnotationMode.bbox
-              ? 'bbox'
-              : 'segmentation',
         );
         _applyAnnotationCountFromResponse(response);
         _hasExportedLabels = response['has_exports'] == true;
@@ -1038,9 +1036,6 @@ class AppStateProvider extends ChangeNotifier {
         (response['existing_export_formats'] as List<dynamic>? ?? const [])
             .map((item) => item.toString())
             .toList(),
-        _editorAnnotationMode == EditorAnnotationMode.bbox
-            ? 'bbox'
-            : 'segmentation',
       );
       _exportFormats =
           _exportFormats.where((item) => item != format).toList(growable: false);
@@ -1304,6 +1299,67 @@ class AppStateProvider extends ChangeNotifier {
       notifyListeners();
     } catch (error) {
       _flashEditorToast('Could not rename class: $error');
+      notifyListeners();
+    }
+  }
+
+  Future<void> setEditorCategoryColor(int categoryId, Color color) async {
+    final folder = _activeDatasetDir;
+    if (folder == null) {
+      _flashEditorToast('Open a project or folder first');
+      notifyListeners();
+      return;
+    }
+
+    final current = _editorCategories.firstWhere(
+      (category) => category.id == categoryId,
+      orElse: () => const EditorCategory(id: -1, name: ''),
+    );
+    if (current.id < 0) {
+      return;
+    }
+
+    final colorHex = CategoryColors.toHex(color);
+    if (CategoryColors.normalizeHex(current.colorHex) == colorHex ||
+        CategoryColors.colorsEqual(current.color, color)) {
+      return;
+    }
+
+    final taken = _editorCategories
+        .where((category) => category.id != categoryId)
+        .any((category) => CategoryColors.colorsEqual(category.color, color));
+    if (taken) {
+      _flashEditorToast('That color is already used by another class');
+      notifyListeners();
+      return;
+    }
+
+    try {
+      final response = await _webSocketService.setCategoryColor(
+        datasetPayload: _datasetPayload(),
+        categoryId: categoryId,
+        colorHex: colorHex,
+      );
+      if (response['type'] == 'error') {
+        _flashEditorToast(
+          response['message'] as String? ?? 'Could not update class color',
+        );
+        notifyListeners();
+        return;
+      }
+
+      _applyEditorCategoriesFromResponse(
+        response['categories'] as List<dynamic>?,
+      );
+      final index = _editorCategories.indexWhere(
+        (category) => category.id == categoryId,
+      );
+      if (index >= 0) {
+        _activeCategoryIndex = index;
+      }
+      notifyListeners();
+    } catch (error) {
+      _flashEditorToast('Could not update class color: $error');
       notifyListeners();
     }
   }
@@ -2346,13 +2402,11 @@ class AppStateProvider extends ChangeNotifier {
         (response['export_formats'] as List<dynamic>? ?? const [])
             .map((item) => item.toString())
             .toList(),
-        response['annotation_mode'] as String?,
       );
       _applyExistingExportFormats(
         (response['existing_export_formats'] as List<dynamic>? ?? const [])
             .map((item) => item.toString())
             .toList(),
-        response['annotation_mode'] as String?,
       );
       _applyAnnotationCount(
         (response['annotation_count'] as num?)?.toInt() ??
