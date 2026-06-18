@@ -7,7 +7,8 @@ from typing import Any
 import cv2
 import numpy as np
 
-from backend.export.raster import build_instance_masks, build_semantic_class_map, rasterize_annotation
+from backend.export.coco_helpers import image_ids_with_label_masks, iter_labeled_images
+from backend.export.raster import rasterize_annotation
 
 
 def binary_mask_to_rle(mask: np.ndarray) -> dict[str, Any]:
@@ -21,13 +22,20 @@ def binary_mask_to_rle(mask: np.ndarray) -> dict[str, Any]:
 
 
 def export_coco_to_rle_json(coco: dict[str, Any], output_path: Path) -> dict[str, Any]:
+    labeled_ids = image_ids_with_label_masks(coco)
     payload = {
         "info": dict(coco.get("info") or {}),
-        "images": list(coco.get("images") or []),
+        "images": [
+            image
+            for image in coco.get("images") or []
+            if int(image["id"]) in labeled_ids
+        ],
         "categories": list(coco.get("categories") or []),
         "annotations": [],
     }
     for ann in coco.get("annotations") or []:
+        if int(ann["image_id"]) not in labeled_ids:
+            continue
         image = next(
             (im for im in coco.get("images") or [] if int(im["id"]) == int(ann["image_id"])),
             None,

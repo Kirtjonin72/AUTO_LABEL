@@ -131,7 +131,7 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
     final coverPath = _project.coverPath;
 
     return AlertDialog(
-      title: Text('Project settings — ${_project.name}'),
+      title: const Text('Project settings'),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -139,11 +139,6 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Cover image',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: AspectRatio(

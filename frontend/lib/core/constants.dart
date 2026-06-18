@@ -29,10 +29,10 @@ class AppConstants {
 
   static const segmentationModelLabels = {
     'none': 'None (detection only)',
-    'sam2-tiny': 'SAM 2.1 Tiny — auto-download, lowest VRAM',
-    'sam2-small': 'SAM 2.1 Small — auto-download, balanced',
-    'sam2-base-plus': 'SAM 2.1 Base+ — auto-download, higher quality',
-    'sam2-large': 'SAM 2.1 Large — auto-download, best quality',
+    'sam2-tiny': 'SAM 2.1 Tiny',
+    'sam2-small': 'SAM 2.1 Small',
+    'sam2-base-plus': 'SAM 2.1 Base+',
+    'sam2-large': 'SAM 2.1 Large',
     'sam3.1': 'SAM 3.1 — text prompts (Create only)',
   };
 
@@ -76,13 +76,30 @@ class AppConstants {
   }
 
   static const pipelineModeLabels = {
-    'detection': 'Object detection — bounding boxes',
+    'detection': 'Object Detection',
     'instance': 'Instance segmentation',
     'semantic': 'Semantic segmentation',
     'panoptic': 'Panoptic segmentation',
   };
 
   static String pipelineModeLabel(String id) => pipelineModeLabels[id] ?? id;
+
+  static String normalizePipelineMode(
+    String? mode, {
+    String? annotationMode,
+  }) {
+    final normalized = (mode ?? '').trim().toLowerCase();
+    if (pipelineModes.contains(normalized)) {
+      return normalized;
+    }
+    if (annotationMode == 'segmentation') {
+      return 'instance';
+    }
+    return 'detection';
+  }
+
+  static String annotationModeForPipelineMode(String pipelineMode) =>
+      pipelineMode == 'detection' ? 'bbox' : 'segmentation';
 
   // --- Export formats ---
 
@@ -91,27 +108,29 @@ class AppConstants {
     'voc': 'Pascal VOC',
     'semantic_png': 'Semantic PNG',
     'rle': 'RLE JSON',
-    'binary_masks': 'Binary masks',
     'panoptic_coco': 'Panoptic COCO',
   };
 
   static const exportFormatDescriptions = {
-    'yolo': 'One .txt per image with bbox or polygon lines.',
+    'yolo':
+        'Instance/detection only: one .txt per image with bbox or YOLO-seg polygon lines (not panoptic).',
     'voc': 'One Pascal VOC XML per image with pixel bboxes.',
-    'semantic_png': 'Train index PNGs (*.png) plus preview images (*_preview.png).',
-    'rle': 'Compressed masks stored in annotations_rle.json.',
-    'binary_masks': 'One numbered PNG per image (0001.png, 0002.png, …).',
-    'panoptic_coco': 'RGB-encoded panoptic PNG plus panoptic.json.',
+    'semantic_png':
+        'Semantic segmentation: one lossless PNG per image (dense class mask; labeled images only).',
+    'rle':
+        'Instance masks as COCO RLE in annotations_rle.json (compressed polygons, not full-image panoptic).',
+    'panoptic_coco':
+        'Each pixel stores a segment ID as RGB: id = R + G×256 + B×256² (0 = void). '
+        'IDs match segments_info in panoptic.json.',
   };
 
   /// Legacy combined labels (name + description).
   static const exportFormatLabels = {
     'yolo': 'YOLO TXT — bbox or polygon lines per image',
     'voc': 'Pascal VOC XML — pixel bboxes per image',
-    'semantic_png': 'Semantic PNG — train indices (*.png) + preview (*_preview.png)',
+    'semantic_png': 'Semantic PNG — white masks in semantic_masks/',
     'rle': 'RLE JSON — compressed masks in annotations_rle.json',
-    'binary_masks': 'Binary masks — one PNG per image (0001.png, 0002.png, …)',
-    'panoptic_coco': 'COCO Panoptic — RGB PNG + panoptic.json',
+    'panoptic_coco': 'COCO Panoptic — RGB-encoded segment IDs + panoptic.json',
   };
 
   static String exportFormatLabel(String id) => exportFormatLabels[id] ?? id;
@@ -125,20 +144,20 @@ class AppConstants {
   static const exportFormatsByPipelineMode = {
     'detection': ['yolo', 'voc'],
     'semantic': ['semantic_png', 'rle'],
-    'instance': ['yolo', 'binary_masks', 'rle'],
+    'instance': ['yolo', 'rle'],
     'panoptic': ['panoptic_coco'],
   };
 
   static const defaultExportFormatsByPipelineMode = {
     'detection': ['yolo'],
     'semantic': ['semantic_png'],
-    'instance': ['yolo'],
+    'instance': ['yolo', 'rle'],
     'panoptic': ['panoptic_coco'],
   };
 
   static const exportFormatsByEditorMode = {
     'bbox': ['yolo', 'voc'],
-    'segmentation': ['yolo', 'binary_masks', 'rle', 'semantic_png'],
+    'segmentation': ['yolo', 'rle', 'semantic_png'],
   };
 
   static List<String> exportFormatsForPipelineMode(String mode) =>

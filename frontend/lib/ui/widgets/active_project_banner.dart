@@ -9,9 +9,7 @@ class ActiveProjectBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final modeLabel = project.isSegmentation
-        ? AppConstants.pipelineModeLabel('instance')
-        : AppConstants.pipelineModeLabel('detection');
+    final modeLabel = AppConstants.pipelineModeLabel(project.pipelineMode);
 
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),

@@ -1,4 +1,5 @@
 import 'package:autolabel/core/editor_theme.dart';
+import 'package:autolabel/models/editor_category.dart';
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/editor/confirm_delete_image.dart';
@@ -192,6 +193,389 @@ class _EasyLabelEditorState extends State<EasyLabelEditor> {
   }
 }
 
+List<Widget> _buildFlatCategoryTiles(
+  BuildContext context,
+  AppStateProvider state,
+) {
+  return List.generate(state.editorCategories.length, (index) {
+    return _buildCategoryTile(
+      context,
+      state,
+      state.editorCategories[index],
+      index,
+      topPadding: index == 0 ? 0 : 4,
+    );
+  });
+}
+
+Widget _buildCategoryTile(
+  BuildContext context,
+  AppStateProvider state,
+  EditorCategory category,
+  int index, {
+  double topPadding = 4,
+}) {
+  final selected = state.activeCategoryIndex == index;
+  final hotkeyLabel = index < 9 ? '${index + 1}. ' : '';
+  return Padding(
+    padding: EdgeInsets.only(top: topPadding),
+    child: Material(
+      color: selected ? EditorTheme.panelElev : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () =>
+            context.read<AppStateProvider>().selectCategoryIndex(index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: category.color,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '$hotkeyLabel${category.name}',
+                  style: TextStyle(
+                    color: selected ? EditorTheme.textStrong : EditorTheme.text,
+                    fontWeight:
+                        selected ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Rename class',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 16,
+                  color: EditorTheme.text.withValues(alpha: 0.75),
+                ),
+                onPressed: state.editorReady
+                    ? () => _showRenameClassDialog(
+                          context,
+                          category.id,
+                          category.name,
+                        )
+                    : null,
+              ),
+              IconButton(
+                tooltip: 'Delete class',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 16,
+                  color: EditorTheme.muted,
+                ),
+                onPressed: state.editorReady && state.editorCategories.length > 1
+                    ? () => _confirmDeleteClassDialog(
+                          context,
+                          category.id,
+                          category.name,
+                        )
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _PanopticClassSections extends StatelessWidget {
+  const _PanopticClassSections({required this.state});
+
+  final AppStateProvider state;
+
+  @override
+  Widget build(BuildContext context) {
+    final thingCategories = state.editorThingCategories;
+    final stuffCategories = state.editorStuffCategories;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Things',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: EditorTheme.muted,
+                    ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: state.editorReady
+                  ? () => _showAddClassDialog(context, isThing: true)
+                  : null,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add thing'),
+              style: TextButton.styleFrom(
+                foregroundColor: EditorTheme.accentHover,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          'Countable instances (person, car…)',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: EditorTheme.muted.withValues(alpha: 0.85),
+                height: 1.3,
+              ),
+        ),
+        const SizedBox(height: 8),
+        if (thingCategories.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              'No thing classes yet',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: EditorTheme.muted,
+                  ),
+            ),
+          )
+        else
+          ...thingCategories.asMap().entries.map((entry) {
+            final category = entry.value;
+            final index = state.editorCategories.indexWhere(
+              (item) => item.id == category.id,
+            );
+            return _buildCategoryTile(
+              context,
+              state,
+              category,
+              index,
+              topPadding: entry.key == 0 ? 0 : 4,
+            );
+          }),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Stuff',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: EditorTheme.muted,
+                    ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: state.editorReady
+                  ? () => _showAddClassDialog(context, isThing: false)
+                  : null,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add stuff'),
+              style: TextButton.styleFrom(
+                foregroundColor: EditorTheme.accentHover,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          'Amorphous regions (sky, road, grass…)',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: EditorTheme.muted.withValues(alpha: 0.85),
+                height: 1.3,
+              ),
+        ),
+        const SizedBox(height: 8),
+        if (stuffCategories.isEmpty)
+          Text(
+            'No stuff classes yet',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: EditorTheme.muted,
+                ),
+          )
+        else
+          ...stuffCategories.asMap().entries.map((entry) {
+            final category = entry.value;
+            final index = state.editorCategories.indexWhere(
+              (item) => item.id == category.id,
+            );
+            return _buildCategoryTile(
+              context,
+              state,
+              category,
+              index,
+              topPadding: entry.key == 0 ? 0 : 4,
+            );
+          }),
+      ],
+    );
+  }
+}
+
+Future<void> _showAddClassDialog(
+  BuildContext context, {
+  bool isThing = true,
+}) async {
+  final controller = TextEditingController();
+  final title = isThing ? 'Add thing class' : 'Add stuff class';
+  final hint =
+      isThing ? 'e.g. person, car, bottle' : 'e.g. sky, road, grass';
+  final added = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        backgroundColor: EditorTheme.panelBg,
+        title: Text(
+          title,
+          style: const TextStyle(color: EditorTheme.textStrong),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(color: EditorTheme.text),
+          decoration: InputDecoration(
+            labelText: 'Class name',
+            labelStyle: const TextStyle(color: EditorTheme.muted),
+            hintText: hint,
+            hintStyle: TextStyle(color: EditorTheme.muted.withValues(alpha: 0.7)),
+            enabledBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: EditorTheme.border),
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: EditorTheme.accent),
+            ),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => Navigator.of(dialogContext).pop(true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Add'),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (added != true || !context.mounted) {
+    controller.dispose();
+    return;
+  }
+
+  await context
+      .read<AppStateProvider>()
+      .addEditorCategory(controller.text, isThing: isThing);
+  controller.dispose();
+}
+
+Future<void> _showRenameClassDialog(
+  BuildContext context,
+  int categoryId,
+  String currentName,
+) async {
+  final controller = TextEditingController(text: currentName);
+  final renamed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        backgroundColor: EditorTheme.panelBg,
+        title: const Text(
+          'Rename class',
+          style: TextStyle(color: EditorTheme.textStrong),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(color: EditorTheme.text),
+          decoration: InputDecoration(
+            labelText: 'Class name',
+            labelStyle: const TextStyle(color: EditorTheme.muted),
+            enabledBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: EditorTheme.border),
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderSide: BorderSide(color: EditorTheme.accent),
+            ),
+          ),
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => Navigator.of(dialogContext).pop(true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Save'),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (renamed != true || !context.mounted) {
+    controller.dispose();
+    return;
+  }
+
+  await context.read<AppStateProvider>().renameEditorCategory(
+        categoryId,
+        controller.text,
+      );
+  controller.dispose();
+}
+
+Future<void> _confirmDeleteClassDialog(
+  BuildContext context,
+  int categoryId,
+  String className,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        backgroundColor: EditorTheme.panelBg,
+        title: const Text(
+          'Delete class',
+          style: TextStyle(color: EditorTheme.textStrong),
+        ),
+        content: Text(
+          'Delete "$className"? All annotations for this class will be '
+          'removed from the dataset.',
+          style: TextStyle(color: EditorTheme.text.withValues(alpha: 0.9)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (confirmed != true || !context.mounted) {
+    return;
+  }
+
+  await context.read<AppStateProvider>().deleteEditorCategory(categoryId);
+}
+
 class _EditorSidebar extends StatelessWidget {
   const _EditorSidebar({
     required this.focusNode,
@@ -283,124 +667,37 @@ class _EditorSidebar extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        state.editorCategories.length <= 9
-                            ? 'Classes [1-9]'
-                            : 'Classes [1-9 hotkeys]',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                              color: EditorTheme.muted,
-                            ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: state.editorReady
-                          ? () => _showAddClassDialog(context)
-                          : null,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: EditorTheme.accentHover,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ...List.generate(state.editorCategories.length, (index) {
-                  final category = state.editorCategories[index];
-                  final selected = state.activeCategoryIndex == index;
-                  final hotkeyLabel = index < 9 ? '${index + 1}. ' : '';
-                  return Padding(
-                    padding: EdgeInsets.only(top: index == 0 ? 0 : 4),
-                    child: Material(
-                      color:
-                          selected ? EditorTheme.panelElev : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => context
-                            .read<AppStateProvider>()
-                            .selectCategoryIndex(index),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: category.color,
-                                  shape: BoxShape.circle,
-                                ),
+                if (state.editorPanopticMode) ...[
+                  _PanopticClassSections(state: state),
+                ] else ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          state.editorCategories.length <= 9
+                              ? 'Classes [1-9]'
+                              : 'Classes [1-9 hotkeys]',
+                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                                color: EditorTheme.muted,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '$hotkeyLabel${category.name}',
-                                  style: TextStyle(
-                                    color: selected
-                                        ? EditorTheme.textStrong
-                                        : EditorTheme.text,
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.normal,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Rename class',
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 28,
-                                  minHeight: 28,
-                                ),
-                                icon: Icon(
-                                  Icons.edit_outlined,
-                                  size: 16,
-                                  color: EditorTheme.text.withValues(alpha: 0.75),
-                                ),
-                                onPressed: state.editorReady
-                                    ? () => _showRenameClassDialog(
-                                          context,
-                                          category.id,
-                                          category.name,
-                                        )
-                                    : null,
-                              ),
-                              IconButton(
-                                tooltip: 'Delete class',
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 28,
-                                  minHeight: 28,
-                                ),
-                                icon: Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                  color: EditorTheme.muted,
-                                ),
-                                onPressed: state.editorReady &&
-                                        state.editorCategories.length > 1
-                                    ? () => _confirmDeleteClassDialog(
-                                          context,
-                                          category.id,
-                                          category.name,
-                                        )
-                                    : null,
-                              ),
-                            ],
-                          ),
                         ),
                       ),
-                    ),
-                  );
-                }),
+                      TextButton.icon(
+                        onPressed: state.editorReady
+                            ? () => _showAddClassDialog(context)
+                            : null,
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Add'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: EditorTheme.accentHover,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ..._buildFlatCategoryTiles(context, state),
+                ],
                 const SizedBox(height: 12),
                 EditorToolRail(
                   mode: state.editorAnnotationMode,
@@ -448,157 +745,6 @@ class _EditorSidebar extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  Future<void> _showAddClassDialog(BuildContext context) async {
-    final controller = TextEditingController();
-    final added = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: EditorTheme.panelBg,
-          title: const Text(
-            'Add class',
-            style: TextStyle(color: EditorTheme.textStrong),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            style: const TextStyle(color: EditorTheme.text),
-            decoration: InputDecoration(
-              labelText: 'Class name',
-              labelStyle: const TextStyle(color: EditorTheme.muted),
-              hintText: 'e.g. avocado, defect, person',
-              hintStyle: TextStyle(color: EditorTheme.muted.withValues(alpha: 0.7)),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: EditorTheme.border),
-              ),
-              focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: EditorTheme.accent),
-              ),
-            ),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => Navigator.of(dialogContext).pop(true),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Add'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (added != true || !context.mounted) {
-      controller.dispose();
-      return;
-    }
-
-    await context.read<AppStateProvider>().addEditorCategory(controller.text);
-    controller.dispose();
-  }
-
-  Future<void> _showRenameClassDialog(
-    BuildContext context,
-    int categoryId,
-    String currentName,
-  ) async {
-    final controller = TextEditingController(text: currentName);
-    final renamed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: EditorTheme.panelBg,
-          title: const Text(
-            'Rename class',
-            style: TextStyle(color: EditorTheme.textStrong),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            style: const TextStyle(color: EditorTheme.text),
-            decoration: InputDecoration(
-              labelText: 'Class name',
-              labelStyle: const TextStyle(color: EditorTheme.muted),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: EditorTheme.border),
-              ),
-              focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: EditorTheme.accent),
-              ),
-            ),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => Navigator.of(dialogContext).pop(true),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (renamed != true || !context.mounted) {
-      controller.dispose();
-      return;
-    }
-
-    await context.read<AppStateProvider>().renameEditorCategory(
-          categoryId,
-          controller.text,
-        );
-    controller.dispose();
-  }
-
-  Future<void> _confirmDeleteClassDialog(
-    BuildContext context,
-    int categoryId,
-    String className,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: EditorTheme.panelBg,
-          title: const Text(
-            'Delete class',
-            style: TextStyle(color: EditorTheme.textStrong),
-          ),
-          content: Text(
-            'Delete "$className"? All annotations for this class will be '
-            'removed from the dataset.',
-            style: TextStyle(color: EditorTheme.text.withValues(alpha: 0.9)),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true || !context.mounted) {
-      return;
-    }
-
-    await context.read<AppStateProvider>().deleteEditorCategory(categoryId);
   }
 }
 

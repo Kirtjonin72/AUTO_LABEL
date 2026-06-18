@@ -3,10 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from backend.export.binary_masks import export_coco_to_binary_masks
 from backend.export.panoptic_coco import export_coco_to_panoptic
 from backend.export.registry import (
-    BINARY_MASKS,
     PANOPTIC_COCO,
     RLE,
     SEMANTIC_PNG,
@@ -48,13 +46,10 @@ def export_dataset(
         summary[VOC] = export_coco_to_voc(coco, root / "voc")
 
     if SEMANTIC_PNG in formats:
-        summary[SEMANTIC_PNG] = export_coco_to_semantic_png(coco, root / "semantic_masks")
+        summary[SEMANTIC_PNG] = export_coco_to_semantic_png(coco, root)
 
     if RLE in formats:
         summary[RLE] = export_coco_to_rle_json(coco, root / "annotations_rle.json")
-
-    if BINARY_MASKS in formats:
-        summary[BINARY_MASKS] = export_coco_to_binary_masks(coco, root / "instance_masks")
 
     if PANOPTIC_COCO in formats:
         summary[PANOPTIC_COCO] = export_coco_to_panoptic(coco, root / "panoptic")

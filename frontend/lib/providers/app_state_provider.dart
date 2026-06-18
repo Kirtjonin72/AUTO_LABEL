@@ -147,7 +147,7 @@ class AppStateProvider extends ChangeNotifier {
   List<String> get availablePipelineModes {
     final project = _activeProject;
     if (project != null) {
-      return AppConstants.pipelineModesForAnnotationMode(project.annotationMode);
+      return [project.pipelineMode];
     }
     return List<String>.from(AppConstants.pipelineModes);
   }
@@ -188,6 +188,11 @@ class AppStateProvider extends ChangeNotifier {
     return _currentAnnotations;
   }
   List<EditorCategory> get editorCategories => _editorCategories;
+  bool get editorPanopticMode => _activeProject?.pipelineMode == 'panoptic';
+  List<EditorCategory> get editorThingCategories =>
+      _editorCategories.where((category) => category.isThing).toList();
+  List<EditorCategory> get editorStuffCategories =>
+      _editorCategories.where((category) => !category.isThing).toList();
   int get activeCategoryIndex => _activeCategoryIndex;
   EditorCategory get activeCategory =>
       _editorCategories.isEmpty
@@ -556,7 +561,7 @@ class AppStateProvider extends ChangeNotifier {
     String? name,
     String? imagesDir,
     String? exportDir,
-    String annotationMode = 'bbox',
+    String pipelineMode = 'detection',
   }) async {
     if (!_backendReady) {
       return false;
@@ -566,7 +571,7 @@ class AppStateProvider extends ChangeNotifier {
         name: name,
         imagesDir: imagesDir,
         exportDir: exportDir,
-        annotationMode: annotationMode,
+        pipelineMode: pipelineMode,
       );
       if (response['type'] == 'error') {
         _statusMessage = response['message'] as String? ?? 'Could not create project';
@@ -657,6 +662,18 @@ class AppStateProvider extends ChangeNotifier {
     if (!_backendReady) {
       return false;
     }
+    if (_activeProject?.id == projectId) {
+      _activeProject = null;
+      _editorReady = false;
+      _editorFolder = null;
+      _datasetImageSlots = [];
+      _datasetTotalCount = 0;
+      _currentAnnotations = [];
+      _undoStack.clear();
+      _redoStack.clear();
+      _workspace = AppWorkspace.projects;
+      notifyListeners();
+    }
     try {
       final response = await _webSocketService.deleteProject(projectId);
       if (response['type'] == 'error') {
@@ -664,13 +681,6 @@ class AppStateProvider extends ChangeNotifier {
             response['message'] as String? ?? 'Could not delete project';
         notifyListeners();
         return false;
-      }
-      if (_activeProject?.id == projectId) {
-        _activeProject = null;
-        _editorReady = false;
-        _datasetImageSlots = [];
-        _datasetTotalCount = 0;
-        _currentAnnotations = [];
       }
       _projects.removeWhere((project) => project.id == projectId);
       notifyListeners();
@@ -798,6 +808,7 @@ class AppStateProvider extends ChangeNotifier {
       imagesDir: current.imagesDir,
       exportDir: current.exportDir,
       annotationsDir: current.annotationsDir,
+      pipelineMode: current.pipelineMode,
       annotationMode: current.annotationMode,
       coverPath: current.coverPath,
       coverRevision: current.coverRevision,
@@ -911,6 +922,9 @@ class AppStateProvider extends ChangeNotifier {
     final filtered = formats.where(allowed.contains).toList();
     if (filtered.isNotEmpty) {
       _exportFormats = filtered;
+    } else if (allowed.isNotEmpty) {
+      _exportFormats =
+          AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
     }
   }
 
@@ -1165,7 +1179,7 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addEditorCategory(String name) async {
+  Future<void> addEditorCategory(String name, {required bool isThing}) async {
     final folder = _activeDatasetDir;
     if (folder == null) {
       _flashEditorToast('Open a project or folder first');
@@ -1193,6 +1207,9 @@ class AppStateProvider extends ChangeNotifier {
       final response = await _webSocketService.addCategory(
         datasetPayload: _datasetPayload(),
         name: trimmed,
+        categoryKind: editorPanopticMode
+            ? (isThing ? 'thing' : 'stuff')
+            : null,
       );
       if (response['type'] == 'error') {
         _flashEditorToast(response['message'] as String? ?? 'Could not add class');

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from xml.dom import minidom
+
+from backend.export.coco_helpers import iter_labeled_images
 
 
 def _pretty_xml(element: Element) -> str:
@@ -16,6 +19,8 @@ def export_coco_to_voc(
     coco: dict[str, Any],
     output_dir: Path,
 ) -> dict[str, Any]:
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     categories = {
         int(cat["id"]): str(cat.get("name", f"class_{cat['id']}"))
@@ -27,7 +32,7 @@ def export_coco_to_voc(
 
     files_written = 0
     objects_total = 0
-    for image in coco.get("images") or []:
+    for image in iter_labeled_images(coco):
         image_id = int(image["id"])
         file_name = str(image.get("file_name", ""))
         if not file_name:
@@ -43,6 +48,7 @@ def export_coco_to_voc(
         SubElement(size, "height").text = str(height)
         SubElement(size, "depth").text = "3"
 
+        image_objects = 0
         for ann in by_image.get(image_id, []):
             bbox = ann.get("bbox") or []
             if len(bbox) < 4:
@@ -67,6 +73,10 @@ def export_coco_to_voc(
             SubElement(bndbox, "xmax").text = str(xmax)
             SubElement(bndbox, "ymax").text = str(ymax)
             objects_total += 1
+            image_objects += 1
+
+        if image_objects == 0:
+            continue
 
         out_path = output_dir / f"{Path(file_name).stem}.xml"
         out_path.write_text(_pretty_xml(annotation), encoding="utf-8")

@@ -28,6 +28,14 @@ from backend.utils.coords import (
 from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
 from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.services.panoptic_categories import (
+    is_panoptic_context,
+    parse_category_kind,
+    public_categories,
+    register_category_kind,
+    resolve_pipeline_mode,
+    unregister_category,
+)
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.annotation_store import AnnotationStore
 from backend.services.image_paths import resolve_images_dir
@@ -59,6 +67,30 @@ class AnnotationService:
     @staticmethod
     def _session_key(paths: DatasetPaths) -> str:
         return str(paths.annotations_path.resolve())
+
+    @staticmethod
+    def _export_format_scope(
+        payload: dict[str, Any],
+        paths: DatasetPaths,
+        builder_data: dict[str, Any],
+    ) -> dict[str, str]:
+        pipeline_mode = resolve_pipeline_mode(payload, project_id=paths.project_id)
+        if pipeline_mode:
+            return {"pipeline_mode": pipeline_mode}
+        return {"editor_mode": infer_annotation_mode(builder_data)}
+
+    @staticmethod
+    def _dataset_export_formats(
+        payload: dict[str, Any],
+        paths: DatasetPaths,
+        builder: CocoBuilder,
+        *,
+        requested: list[str] | None = None,
+    ) -> list[str]:
+        scope = AnnotationService._export_format_scope(payload, paths, builder.data)
+        stored = list((builder.data.get("info") or {}).get("export_formats") or [])
+        source = requested if requested is not None else stored
+        return normalize_export_formats(source or None, **scope)
 
     @staticmethod
     def _images_dir_fingerprint(images_dir: Path) -> tuple[int, int]:
@@ -98,15 +130,30 @@ class AnnotationService:
         return DatasetIndex(index_db_path(paths.annotations_path.parent))
 
     def release_project(self, project_id: str, project_service: ProjectService) -> None:
+        project_dir: Path | None = None
         try:
             paths = project_service.dataset_paths(project_id)
+            project_dir = paths.annotations_path.parent.resolve()
+            self._annotation_store.discard(paths)
         except FileNotFoundError:
+            from backend.config import PROJECTS_DIR
+
+            candidate = (PROJECTS_DIR / project_id).resolve()
+            if candidate.is_dir():
+                project_dir = candidate
+
+        if project_dir is None:
             return
-        key = self._session_key(paths)
-        session = self._sessions.pop(key, None)
-        if session is not None and session.dataset_index is not None:
-            session.dataset_index.close()
-        self._annotation_store.discard(paths)
+
+        for key in list(self._sessions.keys()):
+            try:
+                if Path(key).parent.resolve() != project_dir:
+                    continue
+            except OSError:
+                continue
+            session = self._sessions.pop(key, None)
+            if session is not None and session.dataset_index is not None:
+                session.dataset_index.close()
 
     def _rebuild_dataset_index(
         self,
@@ -212,13 +259,12 @@ class AnnotationService:
             builder = self._load_or_create_builder(paths)
             mode = infer_annotation_mode(builder.data)
             annotation_count = len(builder.data.get("annotations") or [])
-            stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
-            allowed_formats = list(
-                normalize_export_formats(stored_formats, editor_mode=mode)
-            )
+            export_scope = self._export_format_scope(payload, paths, builder.data)
+            stored_formats = self._dataset_export_formats(payload, paths, builder)
+            allowed = list(allowed_formats(**export_scope))
             existing_formats = list_existing_export_formats(
                 paths.export_dir,
-                allowed_formats,
+                allowed,
             )
             response = {
                 "type": "dataset_loaded",
@@ -230,7 +276,11 @@ class AnnotationService:
                 "total_images": 0,
                 "offset": 0,
                 "limit": 0,
-                "categories": builder.data.get("categories") or [],
+                "categories": (
+                    public_categories(builder.data)
+                    if is_panoptic_context(payload, project_id=paths.project_id)
+                    else builder.data.get("categories") or []
+                ),
                 "has_labels": annotation_count > 0,
                 "annotation_count": annotation_count,
                 "imported_yolo": False,
@@ -272,9 +322,10 @@ class AnnotationService:
         labeled_count = index.labeled_count()
         mode = infer_annotation_mode(builder.data)
         annotation_count = len(builder.data.get("annotations") or [])
-        stored_formats = list((builder.data.get("info") or {}).get("export_formats") or ["yolo"])
-        allowed_formats = list(normalize_export_formats(stored_formats, editor_mode=mode))
-        existing_formats = list_existing_export_formats(paths.export_dir, allowed_formats)
+        export_scope = self._export_format_scope(payload, paths, builder.data)
+        stored_formats = self._dataset_export_formats(payload, paths, builder)
+        allowed = list(allowed_formats(**export_scope))
+        existing_formats = list_existing_export_formats(paths.export_dir, allowed)
 
         response = {
             "type": "dataset_loaded",
@@ -287,7 +338,11 @@ class AnnotationService:
             "labeled_count": labeled_count,
             "offset": offset,
             "limit": limit,
-            "categories": builder.data.get("categories") or [],
+            "categories": (
+                public_categories(builder.data)
+                if is_panoptic_context(payload, project_id=paths.project_id)
+                else builder.data.get("categories") or []
+            ),
             "has_labels": annotation_count > 0,
             "annotation_count": annotation_count,
             "imported_yolo": imported_yolo,
@@ -1397,19 +1452,16 @@ class AnnotationService:
                 "message": "No labels to export. Create annotations in the editor first.",
             }
 
-        editor_mode = infer_annotation_mode(builder.data)
-        stored = list((builder.data.get("info") or {}).get("export_formats") or [])
-        formats = normalize_export_formats(
-            list(export_formats) if export_formats else stored,
-            editor_mode=editor_mode,
-        )
+        export_scope = self._export_format_scope(payload, paths, builder.data)
+        requested = list(export_formats) if export_formats else None
+        formats = self._dataset_export_formats(payload, paths, builder, requested=requested)
         builder.data.setdefault("info", {})["export_formats"] = formats
         self._annotation_store.flush(paths, builder)
         export_summary = export_dataset(
             builder.data,
             paths.export_dir,
             formats,
-            editor_mode=editor_mode,
+            **export_scope,
         )
         removed: list[str] = []
         if paths.project_id:
@@ -1435,12 +1487,12 @@ class AnnotationService:
             return {"type": "error", "message": "Export format is required"}
 
         builder, _, _ = self._ensure_dataset(paths)
-        editor_mode = infer_annotation_mode(builder.data)
+        export_scope = self._export_format_scope(payload, paths, builder.data)
         allowed = normalize_export_formats(
             list((builder.data.get("info") or {}).get("export_formats") or []),
-            editor_mode=editor_mode,
+            **export_scope,
         )
-        mode_allowed = allowed_formats(editor_mode=editor_mode)
+        mode_allowed = allowed_formats(**export_scope)
         if fmt not in mode_allowed:
             return {"type": "error", "message": f"Unknown export format: {fmt}"}
 
@@ -1461,7 +1513,7 @@ class AnnotationService:
             builder.data.setdefault("info", {})["export_formats"] = []
         self._annotation_store.schedule_save(paths, builder)
 
-        remaining_allowed = normalize_export_formats(stored or None, editor_mode=editor_mode)
+        remaining_allowed = normalize_export_formats(stored or None, **export_scope)
         existing = list_existing_export_formats(paths.export_dir, remaining_allowed)
         return {
             "type": "export_format_removed",
@@ -1534,14 +1586,27 @@ class AnnotationService:
         next_id = max(
             [int(category["id"]) for category in builder.data.get("categories") or []] or [0]
         ) + 1
+        is_thing = (
+            parse_category_kind(payload)
+            if is_panoptic_context(payload, project_id=paths.project_id)
+            else True
+        )
         category = {"id": next_id, "name": normalized}
+        if is_panoptic_context(payload, project_id=paths.project_id):
+            category["isthing"] = 1 if is_thing else 0
         builder.data.setdefault("categories", []).append(category)
+        if is_panoptic_context(payload, project_id=paths.project_id):
+            register_category_kind(builder.data, next_id, is_thing=is_thing)
         self._save_edits(paths, builder, flush=True)
 
         return {
             "type": "category_added",
             "category": category,
-            "categories": builder.data.get("categories") or [],
+            "categories": (
+                public_categories(builder.data)
+                if is_panoptic_context(payload, project_id=paths.project_id)
+                else builder.data.get("categories") or []
+            ),
         }
 
     def rename_category(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1572,7 +1637,11 @@ class AnnotationService:
         return {
             "type": "category_renamed",
             "category": {"id": category_id, "name": normalized},
-            "categories": builder.data.get("categories") or [],
+            "categories": (
+                public_categories(builder.data)
+                if is_panoptic_context(payload, project_id=paths.project_id)
+                else builder.data.get("categories") or []
+            ),
         }
 
     def delete_category(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1597,6 +1666,8 @@ class AnnotationService:
             for category in categories
             if int(category["id"]) != category_id
         ]
+        if is_panoptic_context(payload, project_id=paths.project_id):
+            unregister_category(builder.data, category_id)
         self._save_edits(paths, builder, flush=True)
         if paths.project_id:
             purge_stray_annotations(paths)
@@ -1627,7 +1698,11 @@ class AnnotationService:
         return {
             "type": "category_deleted",
             "category_id": category_id,
-            "categories": builder.data.get("categories") or [],
+            "categories": (
+                public_categories(builder.data)
+                if is_panoptic_context(payload, project_id=paths.project_id)
+                else builder.data.get("categories") or []
+            ),
             "annotation_count": len(builder.data.get("annotations") or []),
             "removed_annotation_count": removed_annotations,
             "labeled_count": labeled_count,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,7 +16,29 @@ from backend.services.annotation_mode import set_annotation_mode
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.dataset_paths import DatasetPaths
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.export.registry import DEFAULT_FORMATS_BY_PIPELINE_MODE, YOLO
+from backend.services.panoptic_categories import initial_panoptic_annotations_info
 from backend.utils.image_io import list_sorted_images
+
+PIPELINE_MODES = frozenset({"detection", "instance", "semantic", "panoptic"})
+
+
+def normalize_pipeline_mode(
+    pipeline_mode: str | None = None,
+    *,
+    annotation_mode: str | None = None,
+) -> str:
+    normalized = str(pipeline_mode or "").strip().lower()
+    if normalized in PIPELINE_MODES:
+        return normalized
+    legacy = str(annotation_mode or "").strip().lower()
+    if legacy == "segmentation":
+        return "instance"
+    return "detection"
+
+
+def annotation_mode_for_pipeline(pipeline_mode: str) -> str:
+    return "bbox" if pipeline_mode == "detection" else "segmentation"
 
 
 def _utc_now() -> str:
@@ -63,19 +86,33 @@ class ProjectService:
         export_dir.mkdir(parents=True, exist_ok=True)
         return export_dir
 
-    def _ensure_annotations(self, project_dir: Path, annotation_mode: str = "bbox") -> None:
+    def _ensure_annotations(
+        self,
+        project_dir: Path,
+        *,
+        annotation_mode: str = "bbox",
+        pipeline_mode: str = "detection",
+    ) -> None:
         annotations_path = project_dir / "annotations.json"
         if annotations_path.is_file():
             return
+        default_formats = list(
+            DEFAULT_FORMATS_BY_PIPELINE_MODE.get(pipeline_mode, [YOLO])
+        )
         payload = {
             "images": [],
             "annotations": [],
-            "categories": [{"id": 1, "name": "object"}],
+            "categories": [{"id": 1, "name": "object", "isthing": 1}],
             "info": {
-                "export_formats": ["yolo"],
+                "export_formats": default_formats,
                 "annotation_mode": annotation_mode,
             },
         }
+        if pipeline_mode == "panoptic":
+            payload["info"] = initial_panoptic_annotations_info(
+                export_formats=default_formats,
+                annotation_mode=annotation_mode,
+            )
         set_annotation_mode(payload, annotation_mode)
         annotations_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -168,12 +205,15 @@ class ProjectService:
         name: str,
         images_dir: str | None = None,
         export_dir: str | None = None,
-        annotation_mode: str = "bbox",
+        pipeline_mode: str | None = None,
+        annotation_mode: str | None = None,
     ) -> dict[str, Any]:
         normalized_name = name.strip() or self._suggest_name()
-        normalized_mode = str(annotation_mode or "bbox").strip().lower()
-        if normalized_mode not in {"bbox", "segmentation"}:
-            raise ValueError("annotation_mode must be bbox or segmentation")
+        normalized_pipeline = normalize_pipeline_mode(
+            pipeline_mode,
+            annotation_mode=annotation_mode,
+        )
+        normalized_mode = annotation_mode_for_pipeline(normalized_pipeline)
 
         images_path: Path | None = None
         if images_dir and images_dir.strip():
@@ -200,13 +240,18 @@ class ProjectService:
             "name": normalized_name,
             "images_dir": str(images_path.resolve()) if images_path else "",
             "export_dir": export_resolved,
+            "pipeline_mode": normalized_pipeline,
             "annotation_mode": normalized_mode,
             "cover_file": cover_name,
             "created_at": now,
             "updated_at": now,
         }
         self._write_project(project)
-        self._ensure_annotations(project_dir, normalized_mode)
+        self._ensure_annotations(
+            project_dir,
+            annotation_mode=normalized_mode,
+            pipeline_mode=normalized_pipeline,
+        )
 
         return {"type": "project_created", "project": self._public_view(project)}
 
@@ -309,13 +354,25 @@ class ProjectService:
         project_dir = self._project_dir(project_id)
         if not project_dir.is_dir():
             raise FileNotFoundError(f"Project not found: {project_id}")
-        try:
-            shutil.rmtree(project_dir)
-        except OSError as exc:
-            raise OSError(
-                f"Could not delete project files (close the project in the editor and retry): {exc}"
-            ) from exc
-        return {"type": "project_deleted", "project_id": project_id}
+
+        db_path = index_db_path(project_dir)
+        if db_path.is_file():
+            probe = DatasetIndex(db_path)
+            probe.close()
+
+        last_error: OSError | None = None
+        for attempt in range(5):
+            try:
+                shutil.rmtree(project_dir)
+                return {"type": "project_deleted", "project_id": project_id}
+            except OSError as exc:
+                last_error = exc
+                if attempt < 4:
+                    time.sleep(0.1 * (attempt + 1))
+        raise OSError(
+            "Could not delete project files (close the project in the editor and retry): "
+            f"{last_error}"
+        ) from last_error
 
     def update_cached_stats(
         self,
@@ -407,7 +464,19 @@ class ProjectService:
             "images_dir": str(images_dir) if images_dir else "",
             "export_dir": str(export_dir),
             "annotations_dir": str(project_dir),
-            "annotation_mode": str(project.get("annotation_mode") or "bbox"),
+            "annotation_mode": str(
+                project.get("annotation_mode")
+                or annotation_mode_for_pipeline(
+                    normalize_pipeline_mode(
+                        project.get("pipeline_mode"),
+                        annotation_mode=project.get("annotation_mode"),
+                    )
+                )
+            ),
+            "pipeline_mode": normalize_pipeline_mode(
+                project.get("pipeline_mode"),
+                annotation_mode=project.get("annotation_mode"),
+            ),
             "cover_path": cover_path,
             "cover_revision": cover_revision,
             "image_count": resolved_image_count,

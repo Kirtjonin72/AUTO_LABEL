@@ -118,7 +118,8 @@ def handle_project_command(
                 name=str(payload.get("name") or ""),
                 images_dir=payload.get("images_dir"),
                 export_dir=payload.get("export_dir"),
-                annotation_mode=str(payload.get("annotation_mode") or "bbox"),
+                pipeline_mode=payload.get("pipeline_mode"),
+                annotation_mode=payload.get("annotation_mode"),
             )
         except (KeyError, ValueError, FileNotFoundError) as exc:
             return {"type": "error", "message": str(exc)}

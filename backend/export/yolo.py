@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from backend.export.coco_helpers import iter_labeled_images
+
 
 def _bbox_from_segmentation(seg: list[Any]) -> tuple[float, float, float, float] | None:
     xs: list[float] = []
@@ -74,19 +76,19 @@ def export_coco_to_yolo_labels(
     id_to_idx = {int(c["id"]): i for i, c in enumerate(cats)}
     class_names = [str(c.get("name", f"class_{c['id']}")) for c in cats]
 
-    by_image: dict[int, list[dict[str, Any]]] = {
-        int(im["id"]): [] for im in coco["images"]
-    }
+    by_image: dict[int, list[dict[str, Any]]] = {}
     for ann in coco["annotations"]:
         iid = int(ann["image_id"])
-        if iid in by_image:
-            by_image[iid].append(ann)
+        by_image.setdefault(iid, []).append(ann)
 
     labels_dir.mkdir(parents=True, exist_ok=True)
+    for old_label in labels_dir.glob("*.txt"):
+        old_label.unlink(missing_ok=True)
+
     lines_total = 0
     files_written = 0
 
-    for im in coco["images"]:
+    for im in iter_labeled_images(coco):
         iid = int(im["id"])
         fn = str(im.get("file_name", ""))
         if not fn:
@@ -119,8 +121,11 @@ def export_coco_to_yolo_labels(
             rows.append(_coco_bbox_to_yolo_line(bbox, img_w, img_h, id_to_idx[cid]))
             lines_total += 1
 
+        if not rows:
+            continue
+
         out_path = labels_dir / f"{Path(fn).stem}.txt"
-        out_path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
+        out_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
         files_written += 1
 
     (labels_dir / "classes_yolo.txt").write_text(

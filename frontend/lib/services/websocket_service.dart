@@ -376,7 +376,7 @@ class BackendWebSocketService {
     String? name,
     String? imagesDir,
     String? exportDir,
-    String annotationMode = 'bbox',
+    String pipelineMode = 'detection',
   }) {
     return request(
       'create_project',
@@ -386,7 +386,7 @@ class BackendWebSocketService {
           'images_dir': imagesDir.trim(),
         if (exportDir != null && exportDir.trim().isNotEmpty)
           'export_dir': exportDir.trim(),
-        'annotation_mode': annotationMode,
+        'pipeline_mode': pipelineMode,
       },
       acceptTypes: ['project_created'],
     );
@@ -625,12 +625,14 @@ class BackendWebSocketService {
   Future<Map<String, dynamic>> addCategory({
     required Map<String, dynamic> datasetPayload,
     required String name,
+    String? categoryKind,
   }) {
     return request(
       'add_category',
       {
         ...datasetPayload,
         'name': name,
+        if (categoryKind != null) 'category_kind': categoryKind,
       },
       acceptTypes: ['category_added'],
     );

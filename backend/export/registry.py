@@ -9,35 +9,33 @@ YOLO = "yolo"
 VOC = "voc"
 SEMANTIC_PNG = "semantic_png"
 RLE = "rle"
-BINARY_MASKS = "binary_masks"
 PANOPTIC_COCO = "panoptic_coco"
 
 EXPORT_FORMAT_LABELS: dict[str, str] = {
-    YOLO: "YOLO TXT — one .txt per image (bbox or polygon seg)",
+    YOLO: "YOLO TXT — instance/detection polygons or bboxes (not panoptic)",
     VOC: "Pascal VOC XML — one .xml per image with pixel bboxes",
-    SEMANTIC_PNG: "Semantic PNG — train indices + *_preview.png (visible colors)",
-    RLE: "RLE JSON — COCO-style run-length encoding in annotations_rle.json",
-    BINARY_MASKS: "Binary masks — one numbered PNG per image under instance_masks/",
-    PANOPTIC_COCO: "COCO Panoptic — RGB-encoded PNG + panoptic.json",
+    SEMANTIC_PNG: "Semantic PNG — dense per-pixel class masks",
+    RLE: "RLE JSON — COCO run-length instance masks",
+    PANOPTIC_COCO: "COCO Panoptic — segment ID in RGB (id=R+G×256+B×256²) + panoptic.json",
 }
 
 FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
     "detection": [YOLO, VOC],
     "semantic": [SEMANTIC_PNG, RLE],
-    "instance": [YOLO, BINARY_MASKS, RLE],
+    "instance": [YOLO, RLE],
     "panoptic": [PANOPTIC_COCO],
 }
 
 DEFAULT_FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
     "detection": [YOLO],
     "semantic": [SEMANTIC_PNG],
-    "instance": [YOLO],
+    "instance": [YOLO, RLE],
     "panoptic": [PANOPTIC_COCO],
 }
 
 FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
     "bbox": [YOLO, VOC],
-    "segmentation": [YOLO, BINARY_MASKS, RLE, SEMANTIC_PNG],
+    "segmentation": [YOLO, RLE, SEMANTIC_PNG],
 }
 
 DEFAULT_FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
@@ -104,8 +102,6 @@ def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
         paths[SEMANTIC_PNG] = str(base / "semantic_masks")
     if RLE in formats:
         paths[RLE] = str(base / "annotations_rle.json")
-    if BINARY_MASKS in formats:
-        paths[BINARY_MASKS] = str(base / "instance_masks")
     if PANOPTIC_COCO in formats:
         paths[PANOPTIC_COCO] = str(base / "panoptic")
     return paths
@@ -172,6 +168,15 @@ def list_existing_export_formats(
 
 def remove_export_format_files(export_dir: Path, fmt: str) -> bool:
     """Delete on-disk artifacts for a single export format."""
+    if fmt == SEMANTIC_PNG:
+        removed = False
+        for folder in ("semantic_masks", "semantic_masks_preview"):
+            path = export_dir / folder
+            if path.is_dir():
+                shutil.rmtree(path)
+                removed = True
+        return removed
+
     path_value = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
     if not path_value:
         return False
@@ -191,9 +196,7 @@ def remove_export_artifacts_for_image(export_dir: Path, file_name: str) -> None:
     candidates = [
         export_dir / "labels" / f"{stem}.txt",
         export_dir / "voc" / f"{stem}.xml",
-        export_dir / "instance_masks" / f"{stem}.png",
         export_dir / "semantic_masks" / f"{stem}.png",
-        export_dir / "semantic_masks" / f"{stem}_preview.png",
     ]
     for path in candidates:
         if path.is_file():

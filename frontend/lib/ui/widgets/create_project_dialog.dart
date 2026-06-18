@@ -21,7 +21,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   final _picker = const FolderPickerService();
   bool _creating = false;
   bool _showAdvanced = false;
-  String _annotationMode = 'bbox';
+  String _pipelineMode = 'detection';
 
   @override
   void dispose() {
@@ -54,7 +54,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           name: _nameController.text.trim().isEmpty ? null : _nameController.text,
           imagesDir: _imagesController.text.trim().isEmpty ? null : _imagesController.text,
           exportDir: _exportController.text.trim().isEmpty ? null : _exportController.text,
-          annotationMode: _annotationMode,
+          pipelineMode: _pipelineMode,
         );
     if (!mounted) {
       return;
@@ -68,6 +68,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Create project'),
       content: SizedBox(
         width: 480,
@@ -86,41 +87,54 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 16),
-            Text('Labeling type', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: 'bbox',
-                  label: Text('Detection'),
-                  icon: Icon(Icons.crop_square, size: 18),
-                ),
-                ButtonSegment(
-                  value: 'segmentation',
-                  label: Text('Segmentation'),
-                  icon: Icon(Icons.polyline, size: 18),
-                ),
-              ],
-              selected: {_annotationMode},
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) {
-                  setState(() => _annotationMode = selection.first);
-                }
-              },
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _annotationMode == 'bbox'
-                  ? 'Bounding boxes · exports: ${AppConstants.exportFormatsForProjectAnnotationMode('bbox').map(AppConstants.exportFormatShortLabel).join(', ')}'
-                  : 'Polygon masks · exports: ${AppConstants.exportFormatsForProjectAnnotationMode('segmentation').map(AppConstants.exportFormatShortLabel).join(', ')}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            Text('Type', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 12),
-            Text(
-              'Create an empty project and add images later — like Label Studio.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
+            ...AppConstants.pipelineModes.map((mode) {
+              final selected = _pipelineMode == mode;
+              final colorScheme = Theme.of(context).colorScheme;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Material(
+                  color: selected
+                      ? colorScheme.primaryContainer.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: _creating
+                        ? null
+                        : () => setState(() => _pipelineMode = mode),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            selected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            size: 20,
+                            color: selected
+                                ? colorScheme.primary
+                                : colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              AppConstants.pipelineModeLabel(mode),
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
             TextButton.icon(
               onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
               icon: Icon(_showAdvanced ? Icons.expand_less : Icons.expand_more),
@@ -131,7 +145,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               TextField(
                 controller: _imagesController,
                 decoration: InputDecoration(
-                  labelText: 'Images folder (optional)',
+                  labelText: 'Images folder',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     icon: const Icon(Icons.folder_open),
@@ -143,7 +157,7 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               TextField(
                 controller: _exportController,
                 decoration: InputDecoration(
-                  labelText: 'Export folder (optional)',
+                  labelText: 'Export folder',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     icon: const Icon(Icons.folder_open),
@@ -239,7 +253,7 @@ class ProjectCard extends StatelessWidget {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   Text(
-                    project.isSegmentation ? 'Segmentation project' : 'Detection project',
+                    AppConstants.pipelineModeLabel(project.pipelineMode),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.primary,
                         ),

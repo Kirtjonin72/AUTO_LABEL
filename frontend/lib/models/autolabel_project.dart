@@ -1,3 +1,5 @@
+import 'package:autolabel/core/constants.dart';
+
 class AutolabelProject {
   const AutolabelProject({
     required this.id,
@@ -5,6 +7,7 @@ class AutolabelProject {
     required this.imagesDir,
     required this.exportDir,
     required this.annotationsDir,
+    this.pipelineMode = 'detection',
     this.annotationMode = 'bbox',
     this.coverPath,
     this.coverRevision,
@@ -18,6 +21,7 @@ class AutolabelProject {
   final String imagesDir;
   final String exportDir;
   final String annotationsDir;
+  final String pipelineMode;
   final String annotationMode;
   final String? coverPath;
   final int? coverRevision;
@@ -25,18 +29,22 @@ class AutolabelProject {
   final bool hasLabels;
   final bool hasImagesDir;
 
-  bool get isSegmentation => annotationMode == 'segmentation';
-
-  String get pipelineMode => isSegmentation ? 'instance' : 'detection';
+  bool get isSegmentation => pipelineMode != 'detection';
 
   factory AutolabelProject.fromJson(Map<String, dynamic> json) {
+    final annotationMode = json['annotation_mode'] as String? ?? 'bbox';
+    final pipelineMode = AppConstants.normalizePipelineMode(
+      json['pipeline_mode'] as String?,
+      annotationMode: annotationMode,
+    );
     return AutolabelProject(
       id: json['id'] as String,
       name: json['name'] as String? ?? json['id'] as String,
       imagesDir: json['images_dir'] as String? ?? '',
       exportDir: json['export_dir'] as String? ?? '',
       annotationsDir: json['annotations_dir'] as String,
-      annotationMode: json['annotation_mode'] as String? ?? 'bbox',
+      pipelineMode: pipelineMode,
+      annotationMode: annotationMode,
       coverPath: json['cover_path'] as String?,
       coverRevision: (json['cover_revision'] as num?)?.toInt(),
       imageCount: (json['image_count'] as num?)?.toInt() ?? 0,
@@ -48,6 +56,7 @@ class AutolabelProject {
   Map<String, dynamic> toPayload() {
     return {
       'project_id': id,
+      'pipeline_mode': pipelineMode,
       if (imagesDir.isNotEmpty) 'images_dir': imagesDir,
       'annotations_dir': annotationsDir,
       'export_dir': exportDir,
