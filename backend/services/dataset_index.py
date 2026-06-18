@@ -163,6 +163,15 @@ class DatasetIndex:
         )
         self.connect().commit()
 
+    def sort_index_for_file_name(self, file_name: str) -> int | None:
+        row = self.connect().execute(
+            "SELECT sort_index FROM images WHERE file_name = ?",
+            (file_name,),
+        ).fetchone()
+        if row is None:
+            return None
+        return int(row["sort_index"])
+
     def remove_image_by_file_name(
         self,
         file_name: str,

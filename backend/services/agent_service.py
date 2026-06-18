@@ -552,6 +552,9 @@ class GlobalMiningAgent:
                         result["warning"] = " ".join(warning_parts)
                     if project_id:
                         result["project_id"] = project_id
+                    first_labeled = event.get("first_labeled_file_name")
+                    if first_labeled:
+                        result["first_labeled_file_name"] = first_labeled
                     yield result
                 elif event.get("type") == "error":
                     yield event

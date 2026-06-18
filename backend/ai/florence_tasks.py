@@ -78,6 +78,7 @@ def phrase_grounding(
     result = _run_task(handle, image, task)
     bboxes = result.get("bboxes") or []
     labels = result.get("labels") or result.get("bboxes_labels") or []
+    scores = _scores_from_result(result, len(bboxes))
     detections: list[Detection] = []
     for i, bbox in enumerate(bboxes):
         if len(bbox) < 4:
@@ -87,9 +88,26 @@ def phrase_grounding(
             Detection(
                 label=label,
                 bbox_xyxy=(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
+                score=scores[i],
             )
         )
     return detections
+
+
+def _scores_from_result(result: dict[str, Any], count: int) -> list[float]:
+    raw = result.get("scores") or result.get("bboxes_scores") or result.get("bbox_scores")
+    if not raw:
+        return [1.0] * count
+    scores: list[float] = []
+    for index in range(count):
+        if index >= len(raw):
+            scores.append(1.0)
+            continue
+        try:
+            scores.append(float(raw[index]))
+        except (TypeError, ValueError):
+            scores.append(1.0)
+    return scores
 
 
 def open_vocabulary_detection(
@@ -102,10 +120,12 @@ def open_vocabulary_detection(
     result = _run_task(handle, image, task)
     bboxes = result.get("bboxes") or []
     labels = result.get("bboxes_labels") or result.get("labels") or []
+    scores = _scores_from_result(result, len(bboxes))
     return [
         Detection(
             label=str(labels[i]) if i < len(labels) else class_names[0],
             bbox_xyxy=(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
+            score=scores[i],
         )
         for i, bbox in enumerate(bboxes)
         if len(bbox) >= 4

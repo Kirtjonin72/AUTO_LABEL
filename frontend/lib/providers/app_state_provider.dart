@@ -2392,7 +2392,10 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _loadEditorDataset(Map<String, dynamic> payload) async {
+  Future<void> _loadEditorDataset(
+    Map<String, dynamic> payload, {
+    String? initialFileName,
+  }) async {
     if (!_backendReady) {
       return;
     }
@@ -2412,8 +2415,13 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final requestPayload = {
+        ...payload,
+        if (initialFileName != null && initialFileName.trim().isNotEmpty)
+          'initial_file_name': initialFileName.trim(),
+      };
       final response = await _webSocketService.loadDataset(
-        payload,
+        requestPayload,
         offset: 0,
         limit: AppConstants.datasetPageSize,
       );
@@ -2447,7 +2455,6 @@ class AppStateProvider extends ChangeNotifier {
         _editorCategories = const [EditorCategory(id: 1, name: 'object')];
       }
       _activeCategoryIndex = 0;
-      _selectedImageIndex = 0;
       _editorReady = _datasetTotalCount > 0;
       _applyAnnotationMode(response['annotation_mode'] as String?);
       _applyLoadedExportFormats(
@@ -2472,21 +2479,13 @@ class AppStateProvider extends ChangeNotifier {
       if (_editorReady) {
         _currentAnnotations = [];
         _annotationsFileName = null;
-        _annotationsLoading = true;
-        _annotationLoadGeneration++;
-        final firstImage = _datasetImageSlots.first;
-        if (firstImage != null) {
-          final generation = _annotationLoadGeneration;
-          unawaited(
-            _loadAnnotationsForFile(
-              _selectedImageIndex,
-              firstImage.fileName,
-              generation,
-            ).then((_) => _scheduleAnnotationPrefetch(_selectedImageIndex)),
-          );
-        } else {
-          _annotationsLoading = false;
-        }
+        final initialIndex = (response['initial_index'] as num?)?.toInt();
+        final targetIndex = initialIndex != null &&
+                initialIndex >= 0 &&
+                initialIndex < _datasetTotalCount
+            ? initialIndex
+            : 0;
+        await selectDatasetImage(targetIndex, waitForLoad: true);
       }
 
       final migrated = response['migrated_annotations'] == true;
@@ -2718,7 +2717,10 @@ class AppStateProvider extends ChangeNotifier {
           orElse: () => _activeProject!,
         );
         _activeProject = refreshed;
-        await _loadEditorDataset(refreshed.toPayload());
+        await _loadEditorDataset(
+          refreshed.toPayload(),
+          initialFileName: event['first_labeled_file_name'] as String?,
+        );
         return;
       }
       if (_outputDir != null) {
@@ -2729,7 +2731,10 @@ class AppStateProvider extends ChangeNotifier {
         }
         _editorFolder = _outputDir;
         _workspace = AppWorkspace.editor;
-        await _loadEditorDataset(payload);
+        await _loadEditorDataset(
+          payload,
+          initialFileName: event['first_labeled_file_name'] as String?,
+        );
       }
     } catch (error) {
       _statusMessage =
@@ -2800,7 +2805,10 @@ class AppStateProvider extends ChangeNotifier {
                 : 'Labels saved to project ${_activeProject!.name}');
         if (total > 0) {
           _workspace = AppWorkspace.editor;
-          unawaited(_openEditorAfterLabeling(projectId: projectId));
+          unawaited(_openEditorAfterLabeling(
+            projectId: projectId,
+            initialFileName: event['first_labeled_file_name'] as String?,
+          ));
         }
       } else if (_inputFolder != null) {
         _statusMessage = resultMessage ??
@@ -2810,7 +2818,10 @@ class AppStateProvider extends ChangeNotifier {
         if (total > 0) {
           _editorFolder = _inputFolder;
           _workspace = AppWorkspace.editor;
-          unawaited(_openEditorAfterLabeling(folder: _inputFolder));
+          unawaited(_openEditorAfterLabeling(
+            folder: _inputFolder,
+            initialFileName: event['first_labeled_file_name'] as String?,
+          ));
         }
       }
       return;
@@ -2820,6 +2831,7 @@ class AppStateProvider extends ChangeNotifier {
   Future<void> _openEditorAfterLabeling({
     String? projectId,
     String? folder,
+    String? initialFileName,
   }) async {
     _progress = AgentProgress(
       phase: AgentPhase.completed,
@@ -2836,9 +2848,15 @@ class AppStateProvider extends ChangeNotifier {
           orElse: () => _activeProject!,
         );
         _activeProject = refreshed;
-        await _loadEditorDataset(refreshed.toPayload());
+        await _loadEditorDataset(
+          refreshed.toPayload(),
+          initialFileName: initialFileName,
+        );
       } else if (folder != null) {
-        await _loadEditorDataset({'output_dir': folder});
+        await _loadEditorDataset(
+          {'output_dir': folder},
+          initialFileName: initialFileName,
+        );
       }
     } catch (error) {
       _statusMessage = 'Labels saved, but editor reload failed: $error';

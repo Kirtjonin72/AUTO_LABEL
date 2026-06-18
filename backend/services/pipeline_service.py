@@ -77,6 +77,13 @@ def _pipeline_result(**fields: Any) -> dict[str, Any]:
     return {"type": "pipeline_result", **fields}
 
 
+def _first_labeled_file_name(preview_all: list[dict[str, Any]]) -> str | None:
+    if not preview_all:
+        return None
+    file_name = str(preview_all[0].get("file_name") or "").strip()
+    return file_name or None
+
+
 class PipelineService:
     _PIPELINE_SAVE_EVERY = 100
 
@@ -339,6 +346,7 @@ class PipelineService:
                 preview=preview_all,
                 project_id=request.project_id,
                 failed_images=failed_images,
+                first_labeled_file_name=_first_labeled_file_name(preview_all),
                 message=(
                     f"Labels saved for {images_processed} images "
                     f"(export step failed: {exc})"
@@ -360,6 +368,7 @@ class PipelineService:
             preview=preview_all,
             project_id=request.project_id,
             failed_images=failed_images,
+            first_labeled_file_name=_first_labeled_file_name(preview_all),
             message=_pipeline_completion_message(
                 images_processed=images_processed,
                 images_skipped=skipped_labeled,

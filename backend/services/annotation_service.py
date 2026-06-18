@@ -383,6 +383,11 @@ class AnnotationService:
             response["project_id"] = paths.project_id
         if migrated:
             response["migrated_annotations"] = True
+        initial_file_name = str(payload.get("initial_file_name") or "").strip()
+        if initial_file_name:
+            initial_index = index.sort_index_for_file_name(initial_file_name)
+            if initial_index is not None:
+                response["initial_index"] = initial_index
         return response
 
     def get_image_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
