@@ -139,6 +139,7 @@ class _AgentControlPanelState extends State<AgentControlPanel> {
                 enabled: !running,
                 labelText: 'Search prompt',
                 hintText: 'e.g. red sports car',
+                value: state.prompt,
                 bottomSpacing: 0,
                 onChanged: state.setPrompt,
               ),

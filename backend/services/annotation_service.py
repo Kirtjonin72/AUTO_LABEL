@@ -45,6 +45,7 @@ class _DatasetSession:
     raw_by_image_id: dict[int, list[dict[str, Any]]] | None = None
     image_by_name: dict[str, dict[str, Any]] | None = None
     categories_by_id: dict[int, str] | None = None
+    category_masks: dict[tuple[int, int], np.ndarray] | None = None
     dataset_index: DatasetIndex | None = None
 
 
@@ -71,6 +72,7 @@ class AnnotationService:
         *,
         image_count: int | None = None,
         images_max_mtime_ns: int | None = None,
+        preserve_caches: bool = True,
     ) -> None:
         coco_path = paths.annotations_path
         if image_count is None or images_max_mtime_ns is None:
@@ -78,12 +80,17 @@ class AnnotationService:
         coco_mtime = int(coco_path.stat().st_mtime_ns) if coco_path.is_file() else 0
         key = self._session_key(paths)
         existing = self._sessions.get(key)
+        keep = preserve_caches and existing is not None
         self._sessions[key] = _DatasetSession(
             builder=builder,
             images_dir=images_dir,
             coco_mtime_ns=coco_mtime,
             image_count=image_count,
             images_max_mtime_ns=images_max_mtime_ns,
+            raw_by_image_id=existing.raw_by_image_id if keep else None,
+            image_by_name=existing.image_by_name if keep else None,
+            categories_by_id=existing.categories_by_id if keep else None,
+            category_masks=existing.category_masks if keep else None,
             dataset_index=existing.dataset_index if existing else None,
         )
 
@@ -339,6 +346,57 @@ class AnnotationService:
             "annotations": annotations,
         }
 
+    def get_image_annotations_batch(self, payload: dict[str, Any]) -> dict[str, Any]:
+        paths = resolve_dataset_paths(payload)
+        file_names = [
+            str(name)
+            for name in (payload.get("file_names") or [])[:12]
+            if str(name).strip()
+        ]
+        if not file_names:
+            return {"type": "image_annotations_batch", "images": []}
+
+        builder, images_dir, _ = self._ensure_dataset(paths)
+        session = self._sessions[self._session_key(paths)]
+        self._ensure_session_indexes(session, builder)
+        categories = session.categories_by_id or {}
+
+        images: list[dict[str, Any]] = []
+        for file_name in file_names:
+            try:
+                image = (session.image_by_name or {}).get(file_name)
+                if image is None:
+                    image = builder.find_image_by_name(file_name)
+                width = int(image["width"])
+                height = int(image["height"])
+                image_id = int(image["id"])
+                raw_list = (session.raw_by_image_id or {}).get(image_id, [])
+                annotations = self._annotations_for_image(
+                    builder,
+                    image_id=image_id,
+                    width=width,
+                    height=height,
+                    categories=categories,
+                    raw_annotations=raw_list,
+                )
+                image_path = images_dir / file_name
+                if not image_path.is_file() and paths.images_dir is not None:
+                    image_path = paths.images_dir / file_name
+                images.append(
+                    {
+                        "type": "image_annotations",
+                        "file_name": file_name,
+                        "width": width,
+                        "height": height,
+                        "image_path": str(image_path),
+                        "annotations": annotations,
+                    }
+                )
+            except (KeyError, ValueError):
+                continue
+
+        return {"type": "image_annotations_batch", "images": images}
+
     def create_annotation(
         self,
         payload: dict[str, Any],
@@ -421,9 +479,11 @@ class AnnotationService:
         brush_radius = int(payload.get("brush_radius") or 18)
         category_id = int(payload["category_id"]) if payload.get("category_id") is not None else None
         builder, _, _ = self._ensure_dataset(paths)
+        session = self._sessions[self._session_key(paths)]
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
+        image_id = int(image["id"])
         resolved_category_id = self._resolve_category_id(builder, label, category_id)
 
         mask = np.zeros((height, width), dtype=np.uint8)
@@ -432,12 +492,13 @@ class AnnotationService:
         set_annotation_mode(builder.data, "segmentation")
         merged = self._upsert_category_mask(
             builder,
-            image_id=int(image["id"]),
+            image_id=image_id,
             category_id=resolved_category_id,
             label=label,
             new_mask=mask,
             width=width,
             height=height,
+            session=session,
         )
         self._save_edits(paths, builder, file_name=file_name)
         return {"type": "brush_masks_created", "annotations": [merged]}
@@ -448,6 +509,7 @@ class AnnotationService:
         strokes = [list(stroke) for stroke in payload.get("strokes") or []]
         brush_radius = int(payload.get("brush_radius") or 18)
         builder, _, _ = self._ensure_dataset(paths)
+        session = self._sessions[self._session_key(paths)]
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
@@ -462,6 +524,8 @@ class AnnotationService:
         erase_mask = ((erase_mask > 0).astype(np.uint8)) * 255
 
         if erase_mask.max() == 0:
+            self._ensure_session_indexes(session, builder)
+            raw_list = (session.raw_by_image_id or {}).get(image_id, [])
             return {
                 "type": "eraser_masks_updated",
                 "applied": False,
@@ -471,23 +535,31 @@ class AnnotationService:
                     width=width,
                     height=height,
                     categories=categories,
+                    raw_annotations=raw_list,
                 ),
             }
 
-        category_ids = {
-            int(ann["category_id"])
-            for ann in builder.data.get("annotations") or []
-            if int(ann["image_id"]) == image_id
-        }
+        stroke_bounds = self._stroke_bounds(strokes, brush_radius, width, height)
+        category_ids: set[int] = set()
+        for ann in builder.data.get("annotations") or []:
+            if int(ann["image_id"]) != image_id:
+                continue
+            if not self._bbox_intersects_bounds(
+                list(ann.get("bbox") or []),
+                stroke_bounds,
+            ):
+                continue
+            category_ids.add(int(ann["category_id"]))
 
         changed = False
         for category_id in category_ids:
-            combined = self._category_mask_from_annotations(
+            combined = self._get_category_mask(
+                session,
                 builder,
-                image_id,
-                category_id,
-                width,
-                height,
+                image_id=image_id,
+                category_id=category_id,
+                width=width,
+                height=height,
             )
             if not np.any(cv2.bitwise_and(combined, erase_mask)):
                 continue
@@ -501,12 +573,15 @@ class AnnotationService:
                 mask=combined,
                 width=width,
                 height=height,
+                session=session,
             )
             changed = True
 
         if changed:
             set_annotation_mode(builder.data, "segmentation")
             self._save_edits(paths, builder, file_name=file_name)
+        self._ensure_session_indexes(session, builder)
+        raw_list = (session.raw_by_image_id or {}).get(image_id, [])
         return {
             "type": "eraser_masks_updated",
             "applied": changed,
@@ -516,6 +591,7 @@ class AnnotationService:
                 width=width,
                 height=height,
                 categories=categories,
+                raw_annotations=raw_list,
             ),
         }
 
@@ -574,6 +650,7 @@ class AnnotationService:
             )
 
         set_annotation_mode(builder.data, "segmentation")
+        session = self._sessions[self._session_key(paths)]
         merged = self._upsert_category_mask(
             builder,
             image_id=int(image["id"]),
@@ -582,6 +659,7 @@ class AnnotationService:
             new_mask=mask,
             width=width,
             height=height,
+            session=session,
         )
         self._save_edits(paths, builder, file_name=file_name)
         response: dict[str, Any] = {"type": "sam_masks_created", "annotations": [merged]}
@@ -661,16 +739,27 @@ class AnnotationService:
         annotation_id = int(payload["annotation_id"])
         builder, _, _ = self._ensure_dataset(paths)
         file_name: str | None = None
+        category_id: int | None = None
+        image_id: int | None = None
         try:
             ann = builder.find_annotation(annotation_id)
             image = builder.find_image(int(ann["image_id"]))
             file_name = str(image["file_name"])
+            image_id = int(image["id"])
+            category_id = int(ann["category_id"])
         except KeyError:
             pass
         builder.data["annotations"] = [
             ann for ann in builder.data.get("annotations") or []
             if int(ann["id"]) != annotation_id
         ]
+        session = self._sessions.get(self._session_key(paths))
+        if session is not None and image_id is not None and category_id is not None:
+            self._drop_category_mask(
+                session,
+                image_id=image_id,
+                category_id=category_id,
+            )
         self._save_edits(paths, builder, file_name=file_name)
         return {
             "type": "annotation_deleted",
@@ -691,6 +780,9 @@ class AnnotationService:
             if int(ann["image_id"]) != image_id
         ]
         removed = before - len(builder.data.get("annotations") or [])
+        session = self._sessions.get(self._session_key(paths))
+        if session is not None:
+            self._drop_category_masks_for_image(session, image_id)
         self._save_edits(paths, builder, file_name=file_name)
         return {
             "type": "image_annotations_cleared",
@@ -871,6 +963,7 @@ class AnnotationService:
                     images_dir,
                     image_count=image_count,
                     images_max_mtime_ns=images_max_mtime,
+                    preserve_caches=False,
                 )
                 if file_name:
                     self._reconcile_single_image(builder, images_dir, file_name)
@@ -895,6 +988,7 @@ class AnnotationService:
                 images_dir,
                 image_count=image_count,
                 images_max_mtime_ns=images_max_mtime,
+                preserve_caches=False,
             )
             if file_name:
                 self._reconcile_single_image(builder, images_dir, file_name)
@@ -930,7 +1024,7 @@ class AnnotationService:
                 )
 
         builder.save(coco_path)
-        self._touch_session(paths, builder, images_dir)
+        self._touch_session(paths, builder, images_dir, preserve_caches=False)
         return builder, images_dir, imported_yolo
 
     def _reconcile_single_image(
@@ -985,6 +1079,157 @@ class AnnotationService:
         session.raw_by_image_id = None
         session.image_by_name = None
         session.categories_by_id = None
+        session.category_masks = None
+
+    def _drop_category_masks_for_image(
+        self,
+        session: _DatasetSession,
+        image_id: int,
+    ) -> None:
+        if not session.category_masks:
+            return
+        session.category_masks = {
+            key: mask
+            for key, mask in session.category_masks.items()
+            if key[0] != image_id
+        }
+
+    def _get_category_mask(
+        self,
+        session: _DatasetSession,
+        builder: CocoBuilder,
+        *,
+        image_id: int,
+        category_id: int,
+        width: int,
+        height: int,
+    ) -> np.ndarray:
+        if session.category_masks is None:
+            session.category_masks = {}
+        key = (image_id, category_id)
+        cached = session.category_masks.get(key)
+        if cached is not None and cached.shape == (height, width):
+            return cached
+        mask = self._category_mask_from_annotations(
+            builder,
+            image_id,
+            category_id,
+            width,
+            height,
+        )
+        session.category_masks[key] = mask
+        return mask
+
+    def _store_category_mask(
+        self,
+        session: _DatasetSession,
+        *,
+        image_id: int,
+        category_id: int,
+        mask: np.ndarray,
+    ) -> None:
+        if session.category_masks is None:
+            session.category_masks = {}
+        session.category_masks[(image_id, category_id)] = mask
+
+    def _drop_category_mask(
+        self,
+        session: _DatasetSession,
+        *,
+        image_id: int,
+        category_id: int,
+    ) -> None:
+        if session.category_masks:
+            session.category_masks.pop((image_id, category_id), None)
+
+    @staticmethod
+    def _stroke_bounds(
+        strokes: list[list[float]],
+        brush_radius: int,
+        width: int,
+        height: int,
+    ) -> tuple[int, int, int, int]:
+        radius = max(1, int(brush_radius))
+        min_x = width
+        min_y = height
+        max_x = 0
+        max_y = 0
+        found = False
+        for stroke in strokes:
+            if len(stroke) < 2:
+                continue
+            points = np.round(
+                np.array(stroke, dtype=np.float32).reshape(-1, 2),
+            ).astype(np.int32)
+            if points.size == 0:
+                continue
+            found = True
+            min_x = min(min_x, int(points[:, 0].min()) - radius)
+            min_y = min(min_y, int(points[:, 1].min()) - radius)
+            max_x = max(max_x, int(points[:, 0].max()) + radius)
+            max_y = max(max_y, int(points[:, 1].max()) + radius)
+        if not found:
+            return 0, 0, 0, 0
+        return (
+            max(0, min_x),
+            max(0, min_y),
+            min(width - 1, max_x),
+            min(height - 1, max_y),
+        )
+
+    @staticmethod
+    def _bbox_intersects_bounds(
+        bbox_xywh: list[Any],
+        bounds: tuple[int, int, int, int],
+    ) -> bool:
+        if len(bbox_xywh) < 4:
+            return True
+        x, y, w, h = (float(bbox_xywh[0]), float(bbox_xywh[1]), float(bbox_xywh[2]), float(bbox_xywh[3]))
+        if w <= 0 or h <= 0:
+            return False
+        min_x, min_y, max_x, max_y = bounds
+        return not (
+            x + w < min_x
+            or x > max_x
+            or y + h < min_y
+            or y > max_y
+        )
+
+    def _sync_session_categories(
+        self,
+        session: _DatasetSession,
+        builder: CocoBuilder,
+    ) -> None:
+        self._ensure_session_indexes(session, builder)
+        session.categories_by_id = {
+            int(category["id"]): str(category["name"])
+            for category in builder.data.get("categories") or []
+        }
+
+    def _sync_session_indexes_for_image(
+        self,
+        session: _DatasetSession,
+        builder: CocoBuilder,
+        *,
+        file_name: str,
+    ) -> None:
+        self._ensure_session_indexes(session, builder)
+        if session.raw_by_image_id is None:
+            return
+        image = (session.image_by_name or {}).get(file_name)
+        if image is None:
+            try:
+                image = builder.find_image_by_name(file_name)
+            except KeyError:
+                return
+            if session.image_by_name is not None:
+                session.image_by_name[file_name] = image
+        image_id = int(image["id"])
+        session.raw_by_image_id[image_id] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) == image_id
+        ]
 
     def _remove_image_from_session_indexes(
         self,
@@ -1263,7 +1508,16 @@ class AnnotationService:
         if images_dir is not None:
             self._touch_session(paths, builder, images_dir)
             session = self._sessions[self._session_key(paths)]
-            self._invalidate_session_indexes(session)
+            if file_name:
+                self._sync_session_indexes_for_image(
+                    session,
+                    builder,
+                    file_name=file_name,
+                )
+            elif flush:
+                self._sync_session_categories(session, builder)
+            else:
+                self._invalidate_session_indexes(session)
 
     def add_category(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
@@ -1350,7 +1604,13 @@ class AnnotationService:
         key = self._session_key(paths)
         session = self._sessions.get(key)
         if session is not None and images_dir is not None:
-            self._touch_session(paths, builder, images_dir)
+            self._touch_session(
+                paths,
+                builder,
+                images_dir,
+                preserve_caches=False,
+            )
+            session = self._sessions[key]
             self._rebuild_dataset_index(paths, builder, images_dir, session)
             self._invalidate_session_indexes(session)
             labeled_count = session.dataset_index.labeled_count() if session.dataset_index else 0
@@ -1499,14 +1759,25 @@ class AnnotationService:
         new_mask: np.ndarray,
         width: int,
         height: int,
+        session: _DatasetSession | None = None,
     ) -> dict[str, Any]:
-        combined = self._category_mask_from_annotations(
-            builder,
-            image_id,
-            category_id,
-            width,
-            height,
-        )
+        if session is not None:
+            combined = self._get_category_mask(
+                session,
+                builder,
+                image_id=image_id,
+                category_id=category_id,
+                width=width,
+                height=height,
+            )
+        else:
+            combined = self._category_mask_from_annotations(
+                builder,
+                image_id,
+                category_id,
+                width,
+                height,
+            )
         combined = cv2.bitwise_or(combined, (new_mask > 0).astype(np.uint8) * 255)
         result = self._commit_category_mask(
             builder,
@@ -1516,6 +1787,7 @@ class AnnotationService:
             mask=combined,
             width=width,
             height=height,
+            session=session,
         )
         if result is None:
             raise ValueError("Mask too small")
@@ -1531,12 +1803,27 @@ class AnnotationService:
         mask: np.ndarray,
         width: int,
         height: int,
+        session: _DatasetSession | None = None,
     ) -> dict[str, Any] | None:
         from backend.ai.masks import mask_to_polygons
 
         self._remove_category_annotations(builder, image_id, category_id)
         if mask.max() == 0:
+            if session is not None:
+                self._drop_category_mask(
+                    session,
+                    image_id=image_id,
+                    category_id=category_id,
+                )
             return None
+
+        if session is not None:
+            self._store_category_mask(
+                session,
+                image_id=image_id,
+                category_id=category_id,
+                mask=mask.copy(),
+            )
 
         polygons = mask_to_polygons(mask)
         if not polygons:

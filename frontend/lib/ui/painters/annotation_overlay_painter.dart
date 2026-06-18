@@ -50,8 +50,7 @@ class AnnotationOverlayPainter extends CustomPainter {
   }
 
   Path? _pathForAnnotation(
-    LabelAnnotation annotation,
-    Size canvasSize, {
+    LabelAnnotation annotation, {
     Path? cached,
   }) {
     if (cached != null && BrushStrokePainter.isValidMaskPath(cached)) {
@@ -64,19 +63,10 @@ class AnnotationOverlayPainter extends CustomPainter {
     if (parts.isEmpty) {
       return null;
     }
-    final scaleX = imageSize.width > 0 ? canvasSize.width / imageSize.width : 1.0;
-    final scaleY =
-        imageSize.height > 0 ? canvasSize.height / imageSize.height : 1.0;
     final path = Path()..fillType = PathFillType.evenOdd;
     for (final points in parts) {
       if (points.length >= 3) {
-        path.addPolygon(
-          [
-            for (final point in points)
-              Offset(point.dx * scaleX, point.dy * scaleY),
-          ],
-          true,
-        );
+        path.addPolygon(points, true);
       }
     }
     return path.getBounds().isEmpty ? null : path;
@@ -101,6 +91,10 @@ class AnnotationOverlayPainter extends CustomPainter {
     }
 
     if (renderMode == EditorAnnotationMode.segmentation) {
+      final scaleX =
+          imageSize.width > 0 ? size.width / imageSize.width : 1.0;
+      final scaleY =
+          imageSize.height > 0 ? size.height / imageSize.height : 1.0;
       final pathsByCategory = <int, List<Path>>{};
       for (final annotation in annotations) {
         if (!annotation.isMask) {
@@ -108,7 +102,6 @@ class AnnotationOverlayPainter extends CustomPainter {
         }
         final path = _pathForAnnotation(
           annotation,
-          size,
           cached: pathCache?.pathFor(annotation.id),
         );
         if (path == null) {
@@ -119,10 +112,13 @@ class AnnotationOverlayPainter extends CustomPainter {
             .add(path);
       }
 
+      canvas.save();
+      canvas.scale(scaleX, scaleY);
       for (final entry in pathsByCategory.entries) {
         final color = EditorTheme.colorForCategory(entry.key);
         BrushStrokePainter.paintMaskPaths(canvas, entry.value, color);
       }
+      canvas.restore();
     } else {
       for (final annotation in annotations) {
         final color = EditorTheme.colorForCategory(annotation.categoryId);

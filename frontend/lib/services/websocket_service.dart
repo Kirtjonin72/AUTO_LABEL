@@ -432,6 +432,16 @@ class BackendWebSocketService {
     );
   }
 
+  Future<Map<String, dynamic>> getImageAnnotationsBatch(
+    Map<String, dynamic> payload,
+  ) {
+    return request(
+      'get_image_annotations_batch',
+      payload,
+      acceptTypes: ['image_annotations_batch'],
+    );
+  }
+
   Future<Map<String, dynamic>> updateAnnotation({
     required Map<String, dynamic> datasetPayload,
     required int annotationId,

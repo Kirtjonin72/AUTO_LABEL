@@ -52,7 +52,7 @@ Future<void> _openEditorGridExplorer(BuildContext context) async {
     return;
   }
 
-  await provider.selectDatasetImage(result);
+  await provider.selectDatasetImage(result, waitForLoad: true);
 }
 
 class EasyLabelEditor extends StatefulWidget {
@@ -789,7 +789,7 @@ class _EditorStage extends StatelessWidget {
           valueListenable: state.brushRadiusLive,
           builder: (context, brushRadius, _) {
             return LabelCanvas(
-              key: ValueKey('${state.selectedImageIndex}_${image.fileName}'),
+              key: ValueKey(image.fileName),
               imagePath: image.imagePath,
               imageWidth: image.width,
               imageHeight: image.height,
@@ -798,7 +798,7 @@ class _EditorStage extends StatelessWidget {
               tool: state.interactionTool,
               activeClassColor: state.activeCategory.color,
               brushRadius: brushRadius,
-              inputBlocked: state.editorBusy || state.samProcessing,
+              inputBlocked: state.samProcessing,
               samLoading: state.samProcessing,
               pendingSamPoint: state.pendingSamPoint,
               onRequestFocus: () => focusNode.requestFocus(),

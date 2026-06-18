@@ -112,6 +112,8 @@ class _LabelCanvasState extends State<LabelCanvas> {
   Offset? _drawStart;
   Offset? _drawCurrent;
   final List<Offset> _stroke = [];
+  List<Offset> _pendingCommitStroke = const [];
+  bool _pendingCommitIsEraser = false;
   bool _strokeDragging = false;
   Offset? _lastEraserPoint;
 
@@ -151,14 +153,11 @@ class _LabelCanvasState extends State<LabelCanvas> {
       _zoom = 1.0;
       _pan = Offset.zero;
       _stroke.clear();
+      _pendingCommitStroke = const [];
+      _pendingCommitIsEraser = false;
       _pathCache.clear();
       _resetDragState();
       return;
-    }
-    if (oldWidget.annotations != widget.annotations ||
-        oldWidget.imageWidth != widget.imageWidth ||
-        oldWidget.imageHeight != widget.imageHeight) {
-      _pathCache.clear();
     }
   }
 
@@ -430,7 +429,21 @@ class _LabelCanvasState extends State<LabelCanvas> {
             _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
           widget.onSessionFinish?.call(cancel: false);
-          await widget.onCreateBrushMask!(points);
+          setState(() {
+            _pendingCommitStroke = points;
+            _pendingCommitIsEraser = false;
+            _stroke.clear();
+          });
+          unawaited(
+            widget.onCreateBrushMask!(points).whenComplete(() {
+              if (mounted) {
+                setState(() {
+                  _pendingCommitStroke = const [];
+                  _pendingCommitIsEraser = false;
+                });
+              }
+            }),
+          );
         } else {
           widget.onSessionFinish?.call(cancel: true);
         }
@@ -439,7 +452,21 @@ class _LabelCanvasState extends State<LabelCanvas> {
             _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
           widget.onSessionFinish?.call(cancel: false);
-          await widget.onCommitEraserMask!(points);
+          setState(() {
+            _pendingCommitStroke = points;
+            _pendingCommitIsEraser = true;
+            _stroke.clear();
+          });
+          unawaited(
+            widget.onCommitEraserMask!(points).whenComplete(() {
+              if (mounted) {
+                setState(() {
+                  _pendingCommitStroke = const [];
+                  _pendingCommitIsEraser = false;
+                });
+              }
+            }),
+          );
         } else {
           widget.onSessionFinish?.call(cancel: true);
         }
@@ -451,7 +478,6 @@ class _LabelCanvasState extends State<LabelCanvas> {
       _lastEraserPoint = null;
       if (mounted) {
         setState(() {
-          _stroke.clear();
           _resetDragState();
         });
       }
@@ -510,16 +536,28 @@ class _LabelCanvasState extends State<LabelCanvas> {
         _viewport = viewport;
         final mapping = _mapping(viewport);
 
-        final activeStroke =
-            _isBrush || _isEraserBrush ? _stroke : const <Offset>[];
+        final activeStroke = _stroke.isNotEmpty
+            ? _stroke
+            : (_pendingCommitStroke.length >= 2
+                ? _pendingCommitStroke
+                : const <Offset>[]);
+        final activeStrokeIsEraser =
+            (_isEraserBrush && _stroke.isNotEmpty) || _pendingCommitIsEraser;
         if (_imageSize.width > 0 && _imageSize.height > 0) {
           _pathCache.ensureBuilt(
             imageKey: widget.imagePath,
             annotations: widget.annotations,
             imageSize: _imageSize,
-            canvasSize: mapping.displayRect.size,
           );
         }
+
+        final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+        final cacheWidth = (mapping.displayRect.width * devicePixelRatio)
+            .round()
+            .clamp(1, 8192);
+        final cacheHeight = (mapping.displayRect.height * devicePixelRatio)
+            .round()
+            .clamp(1, 8192);
 
         return ClipRect(
           child: ColoredBox(
@@ -554,6 +592,8 @@ class _LabelCanvasState extends State<LabelCanvas> {
                               fit: BoxFit.fill,
                               width: mapping.displayRect.width,
                               height: mapping.displayRect.height,
+                              cacheWidth: cacheWidth,
+                              cacheHeight: cacheHeight,
                               filterQuality: FilterQuality.medium,
                               gaplessPlayback: true,
                             ),
@@ -567,7 +607,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
                                 imageSize: _imageSize,
                                 activeStroke: activeStroke,
                                 activeStrokeRadius: widget.brushRadius,
-                                activeStrokeIsEraser: _isEraserBrush,
+                                activeStrokeIsEraser: activeStrokeIsEraser,
                                 pendingSamPoint: widget.pendingSamPoint,
                                 pendingSamColor: widget.activeClassColor,
                               ),

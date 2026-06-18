@@ -20,6 +20,22 @@ def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> li
     if arr.ndim != 2:
         arr = arr.reshape(arr.shape[-2], arr.shape[-1])
     binary = (arr > 0).astype(np.uint8)
+    if not binary.any():
+        return []
+
+    offset_x = 0
+    offset_y = 0
+    ys, xs = np.where(binary > 0)
+    if ys.size > 0:
+        y0 = max(0, int(ys.min()) - 1)
+        y1 = min(binary.shape[0], int(ys.max()) + 2)
+        x0 = max(0, int(xs.min()) - 1)
+        x1 = min(binary.shape[1], int(xs.max()) + 2)
+        if y1 - y0 < binary.shape[0] or x1 - x0 < binary.shape[1]:
+            binary = binary[y0:y1, x0:x1]
+            offset_x = x0
+            offset_y = y0
+
     contours, hierarchy = cv2.findContours(binary, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     if hierarchy is None or not contours:
         return []
@@ -37,7 +53,13 @@ def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> li
             points = points[::-1]
 
         flat = points.astype(float).flatten().tolist()
+        if offset_x or offset_y:
+            for index in range(0, len(flat), 2):
+                flat[index] += offset_x
+                flat[index + 1] += offset_y
         x, y, w, h = cv2.boundingRect(contour)
+        x += offset_x
+        y += offset_y
         polygons.append(
             PolygonAnnotation(
                 segmentation=flat,

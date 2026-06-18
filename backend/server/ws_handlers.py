@@ -189,6 +189,9 @@ def handle_annotation_command(
     if command == "get_image_annotations":
         return annotations.get_image_annotations(payload)
 
+    if command == "get_image_annotations_batch":
+        return annotations.get_image_annotations_batch(payload)
+
     if command == "update_annotation":
         return annotations.update_annotation(payload)
 

@@ -29,7 +29,10 @@ class AppStateProvider extends ChangeNotifier {
         _webSocketService = webSocketService ?? BackendWebSocketService();
 
   static const _undoMax = 50;
-  static const _annotationCacheMax = 64;
+  static const _annotationCacheMax = 128;
+  static const _prefetchAhead = 10;
+  static const _prefetchBehind = 2;
+  static const _prefetchBatchSize = 8;
 
   final BackendProcessManager _processManager;
   final BackendWebSocketService _webSocketService;
@@ -99,13 +102,19 @@ class AppStateProvider extends ChangeNotifier {
   bool _editorDatasetLoading = false;
   final LinkedHashMap<String, List<LabelAnnotation>> _annotationCache =
       LinkedHashMap<String, List<LabelAnnotation>>();
+  final Set<String> _annotationPrefetchInFlight = {};
+  int _navigationDirection = 1;
+  int? _queuedAnnotationFetchIndex;
+  int? _queuedAnnotationFetchGeneration;
+  bool _annotationFetchDraining = false;
+  Timer? _annotationPrefetchTimer;
+  bool _annotationPrefetchRunning = false;
   final Map<int, Future<void>> _pageLoadFutures = {};
   final List<int> _gridPageQueue = [];
   final Set<int> _gridPageQueueSet = {};
   bool _drainingGridPages = false;
   int _labeledImageCount = 0;
   int _annotationLoadGeneration = 0;
-  Future<void>? _selectImageOperation;
   final List<List<LabelAnnotation>> _undoStack = [];
   final List<List<LabelAnnotation>> _redoStack = [];
 
@@ -144,6 +153,9 @@ class AppStateProvider extends ChangeNotifier {
   }
   List<String> get exportFormats => List.unmodifiable(_exportFormats);
   bool get labelImagesEnabled => _labelImagesEnabled;
+  String get prompt => _prompt;
+  String get thingsPrompt => _thingsPrompt;
+  String get stuffPrompt => _stuffPrompt;
   int get totalImages => _totalImages;
   CreateDatasetMode get createDatasetMode => _createDatasetMode;
   String? get inputFolder => _inputFolder;
@@ -1544,6 +1556,7 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   Future<void> navigateEditor(int delta) async {
+    _navigationDirection = delta >= 0 ? 1 : -1;
     final order = _editorNavigationOrder;
     if (order.isEmpty) {
       return;
@@ -1562,10 +1575,13 @@ class AppStateProvider extends ChangeNotifier {
     if (nextPosition < 0) {
       nextPosition += order.length;
     }
-    await selectDatasetImage(order[nextPosition]);
+    unawaited(selectDatasetImage(order[nextPosition]));
   }
 
-  Future<void> selectDatasetImage(int index) async {
+  Future<void> selectDatasetImage(
+    int index, {
+    bool waitForLoad = false,
+  }) async {
     if (index < 0 || index >= datasetTotalCount) {
       return;
     }
@@ -1578,23 +1594,61 @@ class AppStateProvider extends ChangeNotifier {
     _annotationLoadGeneration++;
     final loadGeneration = _annotationLoadGeneration;
 
+    final slotImage =
+        index < _datasetImageSlots.length ? _datasetImageSlots[index] : null;
+
     _selectedImageIndex = index;
     _undoStack.clear();
     _redoStack.clear();
-    _currentAnnotations = [];
-    _annotationsFileName = null;
-    _annotationsLoading = true;
+
+    if (slotImage != null &&
+        _annotationCache.containsKey(slotImage.fileName)) {
+      _annotationsFileName = slotImage.fileName;
+      _currentAnnotations =
+          _cloneAnnotations(_annotationCache[slotImage.fileName]!);
+      _annotationsLoading = false;
+    } else {
+      _currentAnnotations = [];
+      _annotationsFileName = null;
+      _annotationsLoading = true;
+    }
     notifyListeners();
 
-    _selectImageOperation = (_selectImageOperation ?? Future.value())
-        .catchError((_) {})
-        .then(
-          (_) => _fetchAnnotationsForSelection(
-            index,
-            loadGeneration,
-          ),
-        );
-    await _selectImageOperation;
+    if (waitForLoad) {
+      await _fetchAnnotationsForSelection(index, loadGeneration);
+    } else {
+      _queueAnnotationFetch(index, loadGeneration);
+    }
+    _scheduleAnnotationPrefetch(index);
+  }
+
+  void _queueAnnotationFetch(int index, int loadGeneration) {
+    _queuedAnnotationFetchIndex = index;
+    _queuedAnnotationFetchGeneration = loadGeneration;
+    if (!_annotationFetchDraining) {
+      unawaited(_drainAnnotationFetchQueue());
+    }
+  }
+
+  Future<void> _drainAnnotationFetchQueue() async {
+    if (_annotationFetchDraining) {
+      return;
+    }
+    _annotationFetchDraining = true;
+    try {
+      while (_queuedAnnotationFetchIndex != null) {
+        final index = _queuedAnnotationFetchIndex!;
+        final generation = _queuedAnnotationFetchGeneration!;
+        _queuedAnnotationFetchIndex = null;
+        _queuedAnnotationFetchGeneration = null;
+        await _fetchAnnotationsForSelection(index, generation);
+      }
+    } finally {
+      _annotationFetchDraining = false;
+      if (_queuedAnnotationFetchIndex != null) {
+        unawaited(_drainAnnotationFetchQueue());
+      }
+    }
   }
 
   Future<void> _fetchAnnotationsForSelection(
@@ -1782,13 +1836,7 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final fileName = image.fileName;
-    if (_editorBusy) {
-      return false;
-    }
-
     _pushUndoSnapshot();
-    _editorBusy = true;
-    notifyListeners();
 
     try {
       final response = await _webSocketService.eraseBrushMask(
@@ -1824,9 +1872,6 @@ class AppStateProvider extends ChangeNotifier {
       _flashEditorToast('Eraser failed: $error');
       notifyListeners();
       return false;
-    } finally {
-      _editorBusy = false;
-      notifyListeners();
     }
   }
 
@@ -1843,14 +1888,9 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final fileName = image.fileName;
-    if (_editorBusy) {
-      return false;
-    }
 
     final category = activeCategory;
     _pushUndoSnapshot();
-    _editorBusy = true;
-    notifyListeners();
 
     try {
       final response = await _webSocketService.createBrushMask(
@@ -1892,9 +1932,6 @@ class AppStateProvider extends ChangeNotifier {
       _flashEditorToast('Brush failed: $error');
       notifyListeners();
       return false;
-    } finally {
-      _editorBusy = false;
-      notifyListeners();
     }
   }
 
@@ -2325,7 +2362,7 @@ class AppStateProvider extends ChangeNotifier {
               _selectedImageIndex,
               firstImage.fileName,
               generation,
-            ),
+            ).then((_) => _scheduleAnnotationPrefetch(_selectedImageIndex)),
           );
         } else {
           _annotationsLoading = false;
@@ -2671,10 +2708,17 @@ class AppStateProvider extends ChangeNotifier {
       return;
     }
 
+    if (!_isActiveAnnotationLoad(index, loadGeneration)) {
+      return;
+    }
+
     _annotationsLoading = true;
     notifyListeners();
 
     try {
+      if (!_isActiveAnnotationLoad(index, loadGeneration)) {
+        return;
+      }
       final response = await _webSocketService.getImageAnnotations(
         _datasetPayload({'file_name': fileName}),
       );
@@ -2741,6 +2785,141 @@ class AppStateProvider extends ChangeNotifier {
     _currentAnnotations = _cloneAnnotations(annotations);
     _annotationsLoading = false;
     notifyListeners();
+    _scheduleAnnotationPrefetch(index);
+  }
+
+  void _scheduleAnnotationPrefetch(int centerIndex) {
+    _annotationPrefetchTimer?.cancel();
+    _annotationPrefetchTimer = Timer(
+      const Duration(milliseconds: 120),
+      () => unawaited(_prefetchAnnotationWindow(centerIndex)),
+    );
+  }
+
+  Future<void> _prefetchAnnotationWindow(int centerIndex) async {
+    if (!_backendReady || _annotationPrefetchRunning) {
+      return;
+    }
+    _annotationPrefetchRunning = true;
+    try {
+      final indices = _prefetchIndicesAround(centerIndex);
+      final pending = <MapEntry<int, String>>[];
+      for (final index in indices) {
+        if (index < 0 || index >= datasetTotalCount) {
+          continue;
+        }
+        await _ensureDatasetIndexLoaded(index);
+        if (index >= _datasetImageSlots.length) {
+          continue;
+        }
+        final image = _datasetImageSlots[index];
+        if (image == null) {
+          continue;
+        }
+        final fileName = image.fileName;
+        if (_annotationCache.containsKey(fileName) ||
+            _annotationPrefetchInFlight.contains(fileName)) {
+          continue;
+        }
+        pending.add(MapEntry(index, fileName));
+      }
+
+      for (var start = 0; start < pending.length; start += _prefetchBatchSize) {
+        final chunk = pending.skip(start).take(_prefetchBatchSize).toList();
+        await _prefetchAnnotationBatch(chunk);
+      }
+    } finally {
+      _annotationPrefetchRunning = false;
+    }
+  }
+
+  List<int> _prefetchIndicesAround(int centerIndex) {
+    final order = _editorNavigationOrder;
+    final indices = <int>[];
+    if (order.isEmpty || order.length != datasetTotalCount) {
+      for (var step = 1; step <= _prefetchAhead; step++) {
+        indices.add(centerIndex + _navigationDirection * step);
+      }
+      for (var step = 1; step <= _prefetchBehind; step++) {
+        indices.add(centerIndex - _navigationDirection * step);
+      }
+      return indices;
+    }
+
+    final position = order.indexOf(centerIndex);
+    if (position < 0) {
+      return indices;
+    }
+    for (var step = 1; step <= _prefetchAhead; step++) {
+      final next = position + _navigationDirection * step;
+      if (next >= 0 && next < order.length) {
+        indices.add(order[next]);
+      }
+    }
+    for (var step = 1; step <= _prefetchBehind; step++) {
+      final previous = position - _navigationDirection * step;
+      if (previous >= 0 && previous < order.length) {
+        indices.add(order[previous]);
+      }
+    }
+    return indices;
+  }
+
+  Future<void> _prefetchAnnotationBatch(
+    List<MapEntry<int, String>> entries,
+  ) async {
+    if (entries.isEmpty || !_backendReady) {
+      return;
+    }
+
+    for (final entry in entries) {
+      _annotationPrefetchInFlight.add(entry.value);
+    }
+
+    try {
+      final response = await _webSocketService.getImageAnnotationsBatch(
+        _datasetPayload({
+          'file_names': entries.map((entry) => entry.value).toList(),
+        }),
+      );
+      if (response['type'] == 'error') {
+        return;
+      }
+      final indexByFileName = {
+        for (final entry in entries) entry.value: entry.key,
+      };
+      final images = response['images'] as List<dynamic>? ?? const [];
+      for (final raw in images) {
+        if (raw is! Map<String, dynamic>) {
+          continue;
+        }
+        if (raw['type'] == 'error') {
+          continue;
+        }
+        final fileName = raw['file_name'] as String?;
+        if (fileName == null) {
+          continue;
+        }
+        final index = indexByFileName[fileName];
+        if (index == null) {
+          continue;
+        }
+        final width = (raw['width'] as num?)?.toInt();
+        final height = (raw['height'] as num?)?.toInt();
+        if (width != null && height != null) {
+          _updateImageDimensions(index, width, height);
+        }
+        final annotations = _parseAnnotationsList(
+          raw['annotations'] as List<dynamic>? ?? const [],
+        );
+        _cacheAnnotationsForFile(fileName, annotations);
+        _updateLabeledFlagForFile(fileName, annotations.isNotEmpty);
+      }
+    } finally {
+      for (final entry in entries) {
+        _annotationPrefetchInFlight.remove(entry.value);
+      }
+    }
   }
 
   List<LabelAnnotation> _parseAnnotationsList(List<dynamic> raw) {
