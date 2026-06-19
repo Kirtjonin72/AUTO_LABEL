@@ -75,6 +75,8 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
   List<int>? _frozenDisplayOrder;
   bool _loadingSort = false;
   bool _prefetchingCatalog = false;
+  bool _prefetchingSearch = false;
+  String _searchQuery = '';
   int _crossAxisCount = 4;
 
   List<int> _displayOrderForTotal(int total) {
@@ -86,6 +88,101 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
       return order;
     }
     return List<int>.generate(total, (index) => index);
+  }
+
+  bool _matchesSearch(
+    AppStateProvider provider,
+    int datasetIndex,
+    String rawQuery,
+  ) {
+    final query = rawQuery.trim().toLowerCase();
+    if (query.isEmpty) {
+      return true;
+    }
+
+    final indexText = '${datasetIndex + 1}';
+    if (RegExp(r'^\d+$').hasMatch(query)) {
+      if (indexText == query || indexText.startsWith(query)) {
+        return true;
+      }
+    }
+
+    final fileName = provider.datasetImageAt(datasetIndex)?.fileName;
+    if (fileName != null && fileName.toLowerCase().contains(query)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  List<int> _filteredDisplayOrder(
+    AppStateProvider provider,
+    List<int> displayOrder,
+  ) {
+    final query = _searchQuery.trim();
+    if (query.isEmpty) {
+      return displayOrder;
+    }
+    return displayOrder
+        .where((index) => _matchesSearch(provider, index, query))
+        .toList();
+  }
+
+  bool _searchNeedsFilenameMetadata(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      return false;
+    }
+    if (RegExp(r'[a-zA-Z.]').hasMatch(trimmed)) {
+      return true;
+    }
+    return trimmed.startsWith('0');
+  }
+
+  bool _isAllMetadataLoaded(AppStateProvider provider) {
+    final total = provider.datasetTotalCount;
+    for (var index = 0; index < total; index++) {
+      if (provider.datasetImageAt(index) == null) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _ensureSearchMetadata(AppStateProvider provider) async {
+    if (!_searchNeedsFilenameMetadata(_searchQuery) ||
+        _isAllMetadataLoaded(provider)) {
+      return;
+    }
+    if (_prefetchingSearch) {
+      return;
+    }
+    setState(() => _prefetchingSearch = true);
+    try {
+      await provider.prefetchAllDatasetPages();
+    } finally {
+      if (mounted) {
+        setState(() => _prefetchingSearch = false);
+      }
+    }
+  }
+
+  Future<void> _onSearchChanged(
+    AppStateProvider provider,
+    String value,
+  ) async {
+    setState(() => _searchQuery = value);
+    await _ensureSearchMetadata(provider);
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _clearSearch(AppStateProvider provider) {
+    if (_searchQuery.isEmpty) {
+      return;
+    }
+    setState(() => _searchQuery = '');
   }
 
   double get _tileMainAxisExtent =>
@@ -380,6 +477,10 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
         final provider = context.read<AppStateProvider>();
         final total = header.total;
         final displayOrder = _displayOrderForTotal(total);
+        final filteredOrder = _filteredDisplayOrder(provider, displayOrder);
+        final searching = _searchQuery.trim().isNotEmpty;
+        final showSearchSpinner =
+            _loadingSort || _prefetchingCatalog || _prefetchingSearch;
 
         return Scaffold(
           backgroundColor: _background,
@@ -403,6 +504,27 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: TextField(
+                        style: const TextStyle(color: EditorTheme.text),
+                        decoration: InputDecoration(
+                          hintText: 'Index or filename',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _searchQuery.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear search',
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () => _clearSearch(provider),
+                                ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: EditorTheme.panelElev,
+                        ),
+                        onChanged: (value) => _onSearchChanged(provider, value),
+                      ),
+                    ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                       child: Wrap(
@@ -437,17 +559,34 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
                                       GridExplorerSort.unlabeledFirst,
                                     ),
                           ),
-                          if (_loadingSort || _prefetchingCatalog)
+                          if (showSearchSpinner)
                             const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             ),
+                          if (searching)
+                            Text(
+                              '${filteredOrder.length} match${filteredOrder.length == 1 ? '' : 'es'}',
+                              style: const TextStyle(
+                                color: EditorTheme.muted,
+                                fontSize: 14,
+                              ),
+                            ),
                         ],
                       ),
                     ),
                     Expanded(
-                      child: LayoutBuilder(
+                      child: filteredOrder.isEmpty
+                          ? Center(
+                              child: Text(
+                                searching
+                                    ? 'No images match "$_searchQuery"'
+                                    : 'No images in dataset',
+                                style: const TextStyle(color: EditorTheme.muted),
+                              ),
+                            )
+                          : LayoutBuilder(
                         builder: (context, constraints) {
                           _updateCrossAxisCount(constraints.maxWidth);
                           return GridView.builder(
@@ -463,9 +602,9 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
                               crossAxisSpacing: _crossAxisSpacing,
                               childAspectRatio: _tileAspectRatio,
                             ),
-                            itemCount: total,
+                            itemCount: filteredOrder.length,
                             itemBuilder: (context, index) {
-                              final datasetIndex = displayOrder[index];
+                              final datasetIndex = filteredOrder[index];
                               return _GridTileSlot(
                                 key: ValueKey(datasetIndex),
                                 datasetIndex: datasetIndex,

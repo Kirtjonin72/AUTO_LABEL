@@ -27,18 +27,24 @@ class ActiveProjectBanner extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Active project: ${project.name}',
+                    project.name,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    project.hasImagesDir
-                        ? '$modeLabel · ${project.imagesDir}'
-                        : '$modeLabel · add an images folder in the editor first',
-                    style: Theme.of(context).textTheme.bodySmall,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  if (project.hasImagesDir) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '$modeLabel · ${project.imagesDir}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      modeLabel,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ],
               ),
             ),

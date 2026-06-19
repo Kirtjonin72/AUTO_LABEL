@@ -7,9 +7,11 @@ class RetrievalSourceSelector extends StatelessWidget {
   const RetrievalSourceSelector({
     super.key,
     required this.enabled,
+    this.minimal = false,
   });
 
   final bool enabled;
+  final bool minimal;
 
   @override
   Widget build(BuildContext context) {
@@ -23,7 +25,7 @@ class RetrievalSourceSelector extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Image sources',
+            minimal ? 'Sources' : 'Image sources',
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: 6),
@@ -48,7 +50,7 @@ class RetrievalSourceSelector extends StatelessWidget {
         Row(
           children: [
             Text(
-              'Image sources',
+              minimal ? 'Sources' : 'Image sources',
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const Spacer(),
@@ -62,13 +64,15 @@ class RetrievalSourceSelector extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(
-          'Search order follows priority (left to right). '
-          'Drag a chip horizontally to reorder. '
-          'Leave all selected to use every configured source.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
+        if (!minimal) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Search order follows priority (left to right). '
+            'Drag a chip horizontally to reorder. '
+            'Leave all selected to use every configured source.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
         const SizedBox(height: 8),
         SizedBox(
           height: 40,

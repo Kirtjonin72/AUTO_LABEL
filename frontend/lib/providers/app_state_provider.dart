@@ -8,7 +8,7 @@ import 'package:autolabel/core/category_colors.dart';
 import 'package:autolabel/core/constants.dart';
 import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/models/agent_progress.dart';
-import 'package:autolabel/models/create_dataset_mode.dart';
+import 'package:autolabel/models/dataset_image_source.dart';
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/models/dataset_catalog.dart';
 import 'package:autolabel/models/dataset_image.dart';
@@ -66,11 +66,14 @@ class AppStateProvider extends ChangeNotifier {
   List<String> _exportFormats = const [];
   String? _outputDir;
   bool _labelImagesEnabled = false;
-  CreateDatasetMode _createDatasetMode = CreateDatasetMode.download;
+  DatasetImageSource _datasetImageSource = DatasetImageSource.web;
   String? _inputFolder;
   List<RetrievalSourceOption> _retrievalSources = [];
   final Set<String> _selectedRetrievalSourceIds = {};
   String? _retrievalSourcesMessage;
+  String _miningContactEmail = '';
+  bool _miningContactConfigured = false;
+  bool _miningTurboEnabled = false;
 
   String? _editorFolder;
   AutolabelProject? _activeProject;
@@ -165,7 +168,11 @@ class AppStateProvider extends ChangeNotifier {
   int get totalImages => _totalImages;
   bool get labelFolderAllImages => _labelFolderAllImages;
   int get labelFolderMaxImages => _labelFolderMaxImages;
-  CreateDatasetMode get createDatasetMode => _createDatasetMode;
+  DatasetImageSource get datasetImageSource => _datasetImageSource;
+  bool get usesLocalFolder => _datasetImageSource == DatasetImageSource.localFolder;
+  bool get usesWebSource => _datasetImageSource == DatasetImageSource.web;
+  bool get showLabelingConfig =>
+      usesLocalFolder || _labelImagesEnabled;
   String? get inputFolder => _inputFolder;
   List<RetrievalSourceOption> get retrievalSources =>
       List.unmodifiable(_retrievalSources);
@@ -176,6 +183,18 @@ class AppStateProvider extends ChangeNotifier {
       .map((source) => source.id)
       .toList(growable: false);
   String? get retrievalSourcesMessage => _retrievalSourcesMessage;
+  String get miningContactEmail => _miningContactEmail;
+  bool get miningContactConfigured => _miningContactConfigured;
+  bool get miningTurboEnabled => _miningTurboEnabled;
+  bool get needsMiningContactEmail {
+    if (!usesWebSource) {
+      return false;
+    }
+    if (_retrievalSources.isEmpty) {
+      return true;
+    }
+    return orderedSelectedRetrievalSourceIds.contains('wikimedia');
+  }
   String? get outputDir => _outputDir;
   String? get editorFolder => _editorFolder;
   AutolabelProject? get activeProject => _activeProject;
@@ -436,6 +455,55 @@ class AppStateProvider extends ChangeNotifier {
       payload.addAll(extras);
     }
     return payload;
+  }
+
+  Future<void> refreshMiningContact() async {
+    if (!_backendReady) {
+      return;
+    }
+    try {
+      final response = await _webSocketService.getMiningContact();
+      if (response['type'] != 'mining_contact') {
+        return;
+      }
+      _miningContactConfigured = response['configured'] == true;
+      _miningContactEmail = (response['email'] as String? ?? '').trim();
+    } catch (error) {
+      _miningContactConfigured = false;
+      _miningContactEmail = '';
+    }
+    notifyListeners();
+  }
+
+  Future<String?> saveMiningContact(String email) async {
+    if (!_backendReady) {
+      return 'Backend is not ready';
+    }
+    final trimmed = email.trim();
+    if (trimmed.isEmpty) {
+      return 'Contact email is required';
+    }
+    try {
+      final response = await _webSocketService.setMiningContact(trimmed);
+      if (response['type'] == 'error') {
+        return response['message'] as String? ?? 'Could not save contact email';
+      }
+      _miningContactConfigured = response['configured'] == true;
+      _miningContactEmail = (response['email'] as String? ?? trimmed).trim();
+      await refreshRetrievalSources();
+      notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not save contact email: $error';
+    }
+  }
+
+  void setMiningTurboEnabled(bool value) {
+    if (_miningTurboEnabled == value) {
+      return;
+    }
+    _miningTurboEnabled = value;
+    notifyListeners();
   }
 
   Future<void> refreshRetrievalSources() async {
@@ -789,6 +857,7 @@ class AppStateProvider extends ChangeNotifier {
       _syncCreateFromActiveProject();
       if (_backendReady) {
         unawaited(refreshRetrievalSources());
+        unawaited(refreshMiningContact());
         unawaited(_syncEngineConfig());
       }
     }
@@ -1080,8 +1149,8 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setCreateDatasetMode(CreateDatasetMode value) {
-    _createDatasetMode = value;
+  void setDatasetImageSource(DatasetImageSource value) {
+    _datasetImageSource = value;
     notifyListeners();
   }
 
@@ -1494,6 +1563,13 @@ class AppStateProvider extends ChangeNotifier {
       return;
     }
 
+    if (needsMiningContactEmail && !_miningContactConfigured) {
+      _statusMessage =
+          'Enter your contact email for Wikimedia Commons before downloading';
+      notifyListeners();
+      return;
+    }
+
     _isRunningAgent = true;
     _agentStopPending = false;
     _progress = AgentProgress(
@@ -1516,6 +1592,9 @@ class AppStateProvider extends ChangeNotifier {
       final backends = orderedSelectedRetrievalSourceIds;
       if (backends.isNotEmpty) {
         payload['search_backends'] = backends;
+      }
+      if (_miningTurboEnabled) {
+        payload['mining_turbo'] = true;
       }
       if (_labelImagesEnabled) {
         payload.addAll(_pipelinePayloadExtras());

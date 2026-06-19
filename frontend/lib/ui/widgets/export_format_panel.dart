@@ -9,9 +9,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 class ExportFormatPanel extends StatefulWidget {
-  const ExportFormatPanel({super.key, this.compact = false});
+  const ExportFormatPanel({
+    super.key,
+    this.compact = false,
+    this.embedded = false,
+  });
 
   final bool compact;
+  final bool embedded;
 
   @override
   State<ExportFormatPanel> createState() => _ExportFormatPanelState();
@@ -214,10 +219,14 @@ class _ExportFormatPanelState extends State<ExportFormatPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          compact ? 'Export' : 'Label export formats',
-          style: compact
-              ? Theme.of(context).textTheme.labelLarge
-              : Theme.of(context).textTheme.titleMedium,
+          widget.embedded
+              ? 'Export'
+              : (compact ? 'Export' : 'Label export formats'),
+          style: widget.embedded
+              ? EditorTheme.sectionHeaderStyle(context)
+              : (compact
+                  ? Theme.of(context).textTheme.labelLarge
+                  : Theme.of(context).textTheme.titleMedium),
         ),
         SizedBox(height: compact ? 8 : 12),
         ...formatTiles,
@@ -228,7 +237,7 @@ class _ExportFormatPanelState extends State<ExportFormatPanel> {
       ],
     );
 
-    if (compact) {
+    if (compact || widget.embedded) {
       return content;
     }
 

@@ -93,6 +93,20 @@ def handle_engine_command(
             response["message"] = missing_sources_message()
         return response
 
+    if command == "get_mining_contact":
+        from backend.services.mining_contact import get_mining_contact
+
+        return {"type": "mining_contact", **get_mining_contact()}
+
+    if command == "set_mining_contact":
+        from backend.services.mining_contact import set_mining_contact
+
+        try:
+            result = set_mining_contact(str(payload.get("email") or ""))
+        except ValueError as exc:
+            return {"type": "error", "message": str(exc)}
+        return {"type": "mining_contact_updated", **result}
+
     if command == "stop_agent":
         agent_stopped = services.agent.request_stop()
         pipeline_stopped = services.pipeline_service.request_stop()

@@ -45,8 +45,8 @@ class ProgressPanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Status', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
+            Text('Status', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 6),
             statusLine,
             if (showProgressBar) ...[
               const SizedBox(height: 12),

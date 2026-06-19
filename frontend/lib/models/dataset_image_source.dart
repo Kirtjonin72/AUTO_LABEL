@@ -1,0 +1,4 @@
+enum DatasetImageSource {
+  web,
+  localFolder,
+}

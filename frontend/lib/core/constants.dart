@@ -48,22 +48,12 @@ class AppConstants {
   static String segmentationModelLabel(String id) =>
       segmentationModelLabels[id] ?? id;
 
-  /// Label folder / Download picker: SAM 2.1 runs with Florence-2; Download+label also uses CLIP.
-  static String createSegmentationModelLabel(
-    String id, {
-    bool includeRetrieval = false,
-  }) {
+  /// Create / pipeline picker: SAM 2.1 runs with Florence-2 for labeling.
+  static String createSegmentationModelLabel(String id) {
     if (id == 'sam3.1') {
       return segmentationModelLabels[id] ?? id;
     }
-    final parts = <String>[
-      segmentationModelLabels[id] ?? id,
-      'Florence-2',
-    ];
-    if (includeRetrieval) {
-      parts.add('CLIP');
-    }
-    return parts.join(' + ');
+    return '${segmentationModelLabels[id] ?? id} + Florence-2';
   }
 
   // --- Pipeline modes ---

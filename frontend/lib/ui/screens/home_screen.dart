@@ -1,7 +1,9 @@
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
+import 'package:autolabel/ui/workspaces/controls_workspace.dart';
 import 'package:autolabel/ui/workspaces/create_dataset_workspace.dart';
 import 'package:autolabel/ui/workspaces/editor_workspace.dart';
+import 'package:autolabel/ui/workspaces/legal_workspace.dart';
 import 'package:autolabel/ui/workspaces/projects_workspace.dart';
 import 'package:autolabel/ui/workspaces/tools_workspace.dart';
 import 'package:flutter/material.dart';
@@ -71,6 +73,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       icon: Icon(Icons.build),
                       label: Text('Tools'),
                     ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.keyboard_outlined),
+                      label: Text('Controls'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.gavel_outlined),
+                      label: Text('Legal'),
+                    ),
                   ],
                 ),
                 const VerticalDivider(width: 1),
@@ -80,6 +90,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     AppWorkspace.createDataset => const CreateDatasetWorkspace(),
                     AppWorkspace.editor => const EditorWorkspace(),
                     AppWorkspace.tools => const ToolsWorkspace(),
+                    AppWorkspace.controls => const ControlsWorkspace(),
+                    AppWorkspace.legal => const LegalWorkspace(),
                   },
                 ),
               ],

@@ -3,6 +3,8 @@ enum AppWorkspace {
   createDataset,
   editor,
   tools,
+  controls,
+  legal,
 }
 
 /// Mirrors EASY_LABEL bbox vs segmentation editor modes.

@@ -21,6 +21,8 @@ from backend.ai.segmentation_tasks import (
 )
 from backend.config import (
     MINING_MAX_SEARCH_BATCHES,
+    MINING_TURBO_BATCH_MULTIPLIER,
+    MINING_TURBO_MAX_SEARCH_BATCHES,
     RETRIEVAL_BATCH_MULTIPLIER,
 )
 from backend.utils.image_io import next_numbered_image_index
@@ -33,6 +35,7 @@ from backend.retrieval.registry import (
     source_plan_message,
 )
 from backend.retrieval.validator import ClipValidator
+from backend.services.mining_contact import require_mining_contact_for_wikimedia
 from backend.services.annotation_service import AnnotationService
 from backend.services.image_paths import resolve_images_dir
 from backend.services.pipeline_service import PipelineService
@@ -70,6 +73,7 @@ class AgentRequest:
     stuff_prompt: str = ""
     export_formats: list[str] = field(default_factory=list)
     search_backends: list[str] = field(default_factory=list)
+    mining_turbo: bool = False
     project_id: str | None = None
     images_dir: str | None = None
     export_dir: str | None = None
@@ -95,6 +99,7 @@ class AgentRequest:
             stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
             export_formats=list(payload.get("export_formats") or []),
             search_backends=list(payload.get("search_backends") or []),
+            mining_turbo=bool(payload.get("mining_turbo", False)),
             project_id=str(payload["project_id"]) if payload.get("project_id") else None,
             images_dir=str(payload["images_dir"]).strip() if payload.get("images_dir") else None,
             export_dir=str(payload["export_dir"]).strip() if payload.get("export_dir") else None,
@@ -161,6 +166,12 @@ class GlobalMiningAgent:
             yield {"type": "error", "message": missing_sources_message()}
             return
 
+        try:
+            require_mining_contact_for_wikimedia(search_backends)
+        except ValueError as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
+
         probe_cache = Path(tempfile.mkdtemp(prefix="autolabel_source_plan_"))
         try:
             planned_sources = select_sources(probe_cache, search_backends)
@@ -177,19 +188,28 @@ class GlobalMiningAgent:
         self._cancel_event = threading.Event()
         stopped_early = False
         try:
-            clip_scorer = ClipScorer.create_if_enabled()
-            if clip_scorer is None:
-                yield {
-                    "type": "error",
-                    "message": (
-                        "CLIP retrieval is disabled. Set RETRIEVAL_CLIP_ENABLE=true in .env"
-                    ),
-                }
-                return
+            if request.mining_turbo:
+                clip_scorer = None
+                model_task = asyncio.create_task(asyncio.sleep(0))
+            else:
+                clip_scorer = ClipScorer.create_if_enabled()
+                if clip_scorer is None:
+                    yield {
+                        "type": "error",
+                        "message": (
+                            "CLIP retrieval is disabled. Set RETRIEVAL_CLIP_ENABLE=true "
+                            "in .env or enable Fast download to skip CLIP filtering."
+                        ),
+                    }
+                    return
+                model_task = asyncio.create_task(
+                    run_in_ai_thread(_preload_clip_scorer, clip_scorer)
+                )
 
-            clip_label = f"CLIP ({clip_scorer.device.upper()})"
-            model_task = asyncio.create_task(
-                run_in_ai_thread(_preload_clip_scorer, clip_scorer)
+            clip_label = (
+                "Fast download (no CLIP)"
+                if request.mining_turbo
+                else f"CLIP ({clip_scorer.device.upper()})"
             )
 
             yield {
@@ -198,7 +218,10 @@ class GlobalMiningAgent:
                 "current": 0,
                 "target": request.total_images,
                 "phase": "mining",
-                "detail": f"{search_plan} · {clip_label} loading in background",
+                "detail": (
+                    f"{search_plan} · {clip_label}"
+                    + ("" if request.mining_turbo else " loading in background")
+                ),
             }
 
             progress_events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
@@ -213,7 +236,6 @@ class GlobalMiningAgent:
                     image_index_offset=image_index_offset,
                 )
             )
-
             clip_wait_seconds = 0
             while True:
                 if self._cancel_event.is_set():
@@ -581,8 +603,13 @@ class GlobalMiningAgent:
             if not sources:
                 return [], 0
 
-            if clip_scorer is None:
-                return [], 0
+            if any(
+                name.lower() == "wikimedia" or name.lower().startswith("wikimedia:")
+                for name in search_backends
+            ):
+                from backend.retrieval.wikimedia_rate_governor import reset_governor
+
+                reset_governor()
 
             loop = asyncio.get_running_loop()
 
@@ -600,13 +627,24 @@ class GlobalMiningAgent:
                     },
                 )
 
+            batch_multiplier = (
+                MINING_TURBO_BATCH_MULTIPLIER
+                if request.mining_turbo
+                else RETRIEVAL_BATCH_MULTIPLIER
+            )
+            max_batches = (
+                MINING_TURBO_MAX_SEARCH_BATCHES
+                if request.mining_turbo
+                else MINING_MAX_SEARCH_BATCHES
+            )
+
             pipeline = SmartRetrievalPipeline(
                 sources=sources,
                 validator=ClipValidator(clip_scorer),
                 cache_dir=cache_dir,
                 images_dir=images_dir,
-                batch_multiplier=RETRIEVAL_BATCH_MULTIPLIER,
-                max_batches_per_source=MINING_MAX_SEARCH_BATCHES,
+                batch_multiplier=batch_multiplier,
+                max_batches_per_source=max_batches,
                 clip_scorer=clip_scorer,
                 image_index_offset=image_index_offset,
             )

@@ -87,15 +87,29 @@ Flutter Desktop (Provider state)
 
 Place `.env` at the repo root. Loaded by `backend/config.py` via `python-dotenv`.
 
+Place `.env` at the repo root. Per-user mining contact is stored in `user_data/.env` (written by the app). Both are loaded by `backend/config.py` via `python-dotenv` (user file overrides root).
+
 | Variable | Default / example | Purpose |
 |----------|-------------------|---------|
 | `HF_TOKEN` | — | SAM 3.1 bundling; Hugging Face dataset sources |
-| `APP_CONTACT_EMAIL` | — | **Required for Wikimedia** User-Agent contact (real email; `@example.com` blocked → 403) |
-| `WIKIMEDIA_USER_AGENT` | — | Optional full User-Agent override |
-| `MINING_SEARCH_BATCH_SIZE` | `15` | Images per search batch |
+| `APP_CONTACT_EMAIL` | — | **Required for Wikimedia web download** — contact email in HTTP User-Agent (set in UI → `user_data/.env`) |
+| `MINING_ENABLE_OPENVERSE` | `false` | Enable Openverse source (optional; avoid shared OAuth across clients) |
+| `OPENVERSE_CLIENT_ID` | — | Openverse OAuth client ID (only if Openverse enabled) |
+| `OPENVERSE_CLIENT_SECRET` | — | Openverse OAuth client secret |
+| `OPENVERSE_API_BASE` | `https://api.openverse.org/v1` | Openverse API base URL |
+| `OPENVERSE_SEARCH_DELAY_MS` | `200` | Delay between Openverse search pages (ms) |
+| `MINING_HTTP_USER_AGENT` | — | Optional full User-Agent override |
+| `WIKIMEDIA_THUMB_WIDTH` | `1200` | Wikimedia thumbnail width (px) for faster downloads |
+| `WIKIMEDIA_MAX_CONCURRENT_DOWNLOADS` | `3` | Max parallel Wikimedia file downloads (robot policy) |
+| `WIKIMEDIA_API_REQUESTS_PER_MIN` | `180` | API search token bucket (~10% under 200/min limit) |
+| `WIKIMEDIA_DOWNLOAD_REQUESTS_PER_SEC` | `4.5` | File download rate (~5 req/s policy) |
+| `WIKIMEDIA_URL_QUEUE_REFILL` | `10` | Refill URL queue when pending drops below this |
+| `WIKIMEDIA_DOWNLOAD_WORKERS` | `3` | Download thread pool (governor may reduce on 429) |
+| `MINING_SEARCH_BATCH_SIZE` | `50` | Wikimedia search batch (max 50/page) |
 | `MINING_MAX_SEARCH_BATCHES` | `20` | Max search batches per run |
-| `MINING_DOWNLOAD_WORKERS` | `8` | Parallel download workers |
-| `WIKIMEDIA_DOWNLOAD_WORKERS` | `2` | Wikimedia-specific download cap |
+| `MINING_TURBO_MAX_SEARCH_BATCHES` | `50` | Max batches when Fast download is enabled |
+| `MINING_TURBO_BATCH_MULTIPLIER` | `5` | Candidate multiplier when Fast download is enabled |
+| `MINING_DOWNLOAD_WORKERS` | `8` | Parallel download workers (non-Wikimedia sources) |
 | `MINING_DOWNLOAD_TIMEOUT` | `20` | Per-download timeout (seconds) |
 | `RETRIEVAL_BATCH_MULTIPLIER` | `3` | Candidate batch sizing vs target N |
 | `MINING_LOCAL_DIRS` | — | Comma/semicolon local image roots |
@@ -135,7 +149,11 @@ Two modes (`CreateDatasetMode`), switched via segmented control:
 - **Off:** **Search prompt** field; button **Download images**; engine/export panels hidden (download-only layout)
 - **On:** **Prompt / class name** (or panoptic **things** + **stuff** prompts); button **Download and label**; engine + export panels visible
 
-**Help UI:** Info icon (ⓘ) next to **Auto labeling** (or **Label existing folder** title) expands Wikimedia / panoptic help in an `InfoCallout` — same spacing pattern as export format rows (`LabelWithInfoRow`).
+**Help UI:** Info icon (ⓘ) next to **Create dataset** expands Wikimedia / panoptic help in an `InfoCallout` — same spacing pattern as export format rows (`LabelWithInfoRow`).
+
+**Wikimedia contact email:** Required before web download. Stored locally as `APP_CONTACT_EMAIL` in `user_data/.env` and sent in the HTTP User-Agent. Rate limits apply per client IP, not a shared API key.
+
+**Fast download:** Optional toggle skips CLIP filtering for higher throughput (less prompt accuracy).
 
 **Retrieval sources:** Multi-select chips, drag-to-reorder, All/None (`RetrievalSourceSelector`). Hidden when only one source is available.
 
@@ -152,24 +170,29 @@ Two modes (`CreateDatasetMode`), switched via segmented control:
 **Not** DuckDuckGo/Bing scraping. Implemented as **`GlobalMiningAgent`** + **`SmartRetrievalPipeline`**:
 
 1. **Sources** (priority order, configurable via UI + `.env`):
-   - **Wikimedia Commons** (default, always available if contact email valid)
+   - **Wikimedia Commons** (default web source; requires user contact email; MediaWiki API; limits per client IP)
+   - **Openverse** (optional; `MINING_ENABLE_OPENVERSE=true` + OAuth; API-only)
    - **Hugging Face datasets** (`HF_MINING_DATASETS`)
    - **Local directories** (`MINING_LOCAL_DIRS`)
    - **FiftyOne** (`MINING_ENABLE_FIFTYONE`, optional)
 
-2. **Validation:** **CLIP** semantic scoring against the search prompt + degenerate/solid-color rejects (`image_quality.py`). Not Florence VQA on every download.
+2. **Attribution:** Openverse downloads (when enabled) write `{n}.openverse.json` beside `{n}.jpg` with CC license metadata. Wikimedia images follow each file's Commons license.
 
-3. **Download pool:** Async workers with timeouts; numbered filenames via `next_numbered_image_index`.
+3. **Validation:** **CLIP** semantic scoring against the search prompt (skippable via **Fast download**) + degenerate/solid-color rejects (`image_quality.py`).
 
-4. **Target N:** Verified counter increments on CLIP pass. Partial sets are allowed (warning in `agent_result`) unless stop yields zero images.
+4. **Download pool:** Async workers with timeouts; numbered filenames via `next_numbered_image_index`.
 
-5. **GPU handover:** CLIP unloaded before SAM/Florence labeling; progress events for model loading and preload.
+5. **Target N:** Verified counter increments on CLIP pass. Partial sets are allowed (warning in `agent_result`) unless stop yields zero images.
 
-6. **Project routing:** With active project, mined images go to the project's **linked images folder**; master `annotations.json` stays in `user_data/projects/{id}/`. `sync_manifest_from_disk` runs after mining.
+6. **GPU handover:** CLIP unloaded before SAM/Florence labeling; progress events for model loading and preload.
 
-7. **Temp cache:** Retrieval uses `tempfile` + cleanup — not a persistent mined-images purge API.
+7. **Project routing:** With active project, mined images go to the project's **linked images folder**; master `annotations.json` stays in `user_data/projects/{id}/`. `sync_manifest_from_disk` runs after mining.
 
-8. **Stray files:** `purge_stray_annotations` removes stray `annotations.json` from user export/images folders in project mode.
+**Multi-client distribution:** Do **not** ship one shared `OPENVERSE_CLIENT_ID` to all desktop installs — they share a global OAuth quota. Wikimedia uses each client's IP and their own contact email (`APP_CONTACT_EMAIL` in `user_data/.env`). Optional Openverse is for single-tenant installs or a future central proxy.
+
+8. **Temp cache:** Retrieval uses `tempfile` + cleanup — not a persistent mined-images purge API.
+
+9. **Stray files:** `purge_stray_annotations` removes stray `annotations.json` from user export/images folders in project mode.
 
 **Panoptic prompts (Create, auto-label on):** separate **Download prompt**, **Things prompt (instances)**, **Stuff prompt (semantic)** when mining + panoptic mode.
 
@@ -294,6 +317,8 @@ dataset_folder/
 | `ping` | Health check |
 | `update_engine_config` | VRAM model config |
 | `list_retrieval_sources` | Source metadata for UI |
+| `get_mining_contact` | Read Wikimedia contact email status |
+| `set_mining_contact` | Save contact email to `user_data/.env` |
 | `stop_agent` | Cancel mining download phase |
 | `list_projects` | List all projects |
 | `create_project` | Create project (name, mode, optional folders) |
@@ -366,7 +391,7 @@ The app was built greenfield in phases:
 4. **Phase 4:** Flutter workspaces, process manager, Create Dataset UI
 5. **Phase 5:** GPU canvas editor (CustomPainter), brush/SAM/bbox, undo, grid explorer
 
-*Legacy note:* Phase 3 originally described DuckDuckGo scraping + Florence guardrails — replaced by Wikimedia/HF/local/FiftyOne + CLIP validation.
+*Legacy note:* Phase 3 originally described DuckDuckGo scraping + Florence guardrails — replaced by Openverse/HF/local/FiftyOne + CLIP validation.
 
 ---
 

@@ -1,4 +1,0 @@
-enum CreateDatasetMode {
-  download,
-  labelFolder,
-}

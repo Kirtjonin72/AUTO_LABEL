@@ -20,7 +20,17 @@ powershell -ExecutionPolicy Bypass -File setup_env.ps1
 python main.py
 ```
 
-Create `.env` at the repo root with at least `APP_CONTACT_EMAIL` (a real email for the Wikimedia API).
+Create `.env` at the repo root only for optional features (HF token, Openverse, local dirs). **Web download uses Wikimedia Commons** and requires each user to enter their **contact email** in the app (stored in `user_data/.env` as `APP_CONTACT_EMAIL`).
+
+Optional Openverse (off by default — do not share one OAuth key across many clients):
+
+```env
+MINING_ENABLE_OPENVERSE=true
+OPENVERSE_CLIENT_ID=your_client_id
+OPENVERSE_CLIENT_SECRET=your_client_secret
+```
+
+See [`instructions.md`](instructions.md) for full configuration.
 
 ### 2. Frontend
 
@@ -39,7 +49,8 @@ The script kills stale processes on port 8765 and runs `flutter run -d windows`.
 
 ```
 AUTOLABEL/
-├── .env                      # Config (Wikimedia, CLIP, HF, FiftyOne…)
+├── .env                      # Optional config (HF, Openverse, CLIP, FiftyOne…)
+├── user_data/.env            # Per-install contact email (APP_CONTACT_EMAIL)
 ├── instructions.md           # Architecture, .env, WebSocket, user flows
 ├── licenses/                 # Legal text (also copied to frontend/assets/licenses/)
 ├── checkpoints/              # SAM weights (gitignored; sam3.1_multiplex.pt optional)
@@ -258,7 +269,8 @@ Main `AppStateProvider` responsibilities:
 | `clip_scorer.py` | CLIP similarity vs prompt |
 | `validator.py` | Orchestrates candidate validation |
 | `image_quality.py` | Rejects degenerate images |
-| `sources/wikimedia.py` | Wikimedia Commons API |
+| `sources/wikimedia.py` | Wikimedia Commons MediaWiki API (default web source) |
+| `sources/openverse.py` | Openverse API (optional; CC commercial filter) |
 | `sources/huggingface.py` | HF datasets |
 | `sources/local_directory.py` | Local folders |
 | `sources/fiftyone_source.py` | FiftyOne (optional) |

@@ -4,15 +4,18 @@ import logging
 
 import httpx
 
-from backend.config import MINING_SEARCH_BATCH_SIZE
+from backend.config import MINING_SEARCH_BATCH_SIZE, WIKIMEDIA_THUMB_WIDTH
 from backend.retrieval.base import BaseImageDataset
 from backend.retrieval.http_client import mining_request_headers
+from backend.retrieval.wikimedia_rate_governor import get_governor
+from backend.services.mining_contact import mining_contact_configured
 
 logger = logging.getLogger(__name__)
 
 _COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 _PAGE_CAP = 50
 _IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+_MAX_SEARCH_ATTEMPTS = 4
 
 
 class WikimediaCommonsDataset(BaseImageDataset):
@@ -26,19 +29,26 @@ class WikimediaCommonsDataset(BaseImageDataset):
         self._client: httpx.Client | None = None
 
     def is_available(self) -> bool:
-        return True
+        return mining_contact_configured()
 
     def reset(self) -> None:
         self._continue = None
         self._seen.clear()
 
+    @property
+    def has_more_pages(self) -> bool:
+        return self._continue is not None
+
     def _client_or_create(self) -> httpx.Client:
+        headers = mining_request_headers()
         if self._client is None:
             self._client = httpx.Client(
                 timeout=30.0,
-                headers=mining_request_headers(),
+                headers=headers,
                 follow_redirects=True,
             )
+        else:
+            self._client.headers.update(headers)
         return self._client
 
     def search_candidates(self, query: str, top_k: int) -> list[str]:
@@ -55,23 +65,55 @@ class WikimediaCommonsDataset(BaseImageDataset):
             "gsrlimit": str(batch_size),
             "prop": "imageinfo",
             "iiprop": "url|mime|size|thumburl",
-            "iiurlwidth": "1600",
+            "iiurlwidth": str(WIKIMEDIA_THUMB_WIDTH),
         }
         if self._continue:
             params.update(self._continue)
 
-        try:
-            response = self._client_or_create().get(_COMMONS_API, params=params)
-            if response.status_code == 403:
-                logger.warning(
-                    "Wikimedia Commons blocked the request (403). "
-                    "Set MINING_HTTP_USER_AGENT in .env with app name and contact email."
-                )
+        governor = get_governor()
+        last_error: Exception | None = None
+        payload: dict | None = None
+
+        for attempt in range(_MAX_SEARCH_ATTEMPTS):
+            governor.acquire_api()
+            try:
+                response = self._client_or_create().get(_COMMONS_API, params=params)
+                if response.status_code == 403:
+                    logger.warning(
+                        "Wikimedia Commons blocked the request (403). "
+                        "Configure a valid contact email for the HTTP User-Agent."
+                    )
+                    return []
+                if response.status_code == 429:
+                    governor.record_429(response)
+                    last_error = httpx.HTTPStatusError(
+                        "429 Too Many Requests",
+                        request=response.request,
+                        response=response,
+                    )
+                    continue
+                response.raise_for_status()
+                governor.record_success()
+                payload = response.json()
+                break
+            except httpx.HTTPStatusError as exc:
+                last_error = exc
+                if exc.response.status_code == 429:
+                    governor.record_429(exc.response)
+                    continue
+                logger.warning("Wikimedia Commons search failed: %s", exc)
                 return []
-            response.raise_for_status()
-            payload = response.json()
-        except Exception as exc:
-            logger.warning("Wikimedia Commons search failed: %s", exc)
+            except Exception as exc:
+                logger.warning("Wikimedia Commons search failed: %s", exc)
+                return []
+            finally:
+                governor.release_api()
+        else:
+            if last_error is not None:
+                logger.warning("Wikimedia Commons search exhausted retries: %s", last_error)
+            return []
+
+        if payload is None:
             return []
 
         continue_block = payload.get("continue")
@@ -109,8 +151,9 @@ class WikimediaCommonsDataset(BaseImageDataset):
                 break
 
         logger.info(
-            "Wikimedia Commons: returned %s candidates for %r",
+            "Wikimedia Commons: returned %s candidates for %r (thumb=%spx)",
             len(references),
             query,
+            WIKIMEDIA_THUMB_WIDTH,
         )
         return references

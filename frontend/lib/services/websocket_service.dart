@@ -355,6 +355,22 @@ class BackendWebSocketService {
     );
   }
 
+  Future<Map<String, dynamic>> getMiningContact() {
+    return request(
+      'get_mining_contact',
+      {},
+      acceptTypes: ['mining_contact'],
+    );
+  }
+
+  Future<Map<String, dynamic>> setMiningContact(String email) {
+    return request(
+      'set_mining_contact',
+      {'email': email.trim()},
+      acceptTypes: ['mining_contact_updated', 'error'],
+    );
+  }
+
   Future<Map<String, dynamic>> stopAgent() {
     return request(
       'stop_agent',

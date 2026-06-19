@@ -12,6 +12,7 @@ abstract final class EditorTheme {
   static const muted = Color(0xFF8B9CB3);
   static const accent = Color(0xFF818CF8);
   static const accentHover = Color(0xFFA5B4FC);
+  static const samAccent = Color(0xFF22D3EE);
   static const eraserAccent = Color(0xFFFBBF24);
   static const danger = Color(0xFFF87171);
   static const success = Color(0xFF34D399);
@@ -22,6 +23,12 @@ abstract final class EditorTheme {
   static const bottomBarHeight = 52.0;
 
   static const fontFamily = 'ExpletusSans';
+
+  static TextStyle? sectionHeaderStyle(BuildContext context) =>
+      Theme.of(context).textTheme.titleSmall?.copyWith(
+            color: muted,
+            fontWeight: FontWeight.w600,
+          );
 
   static const categoryPalette = [
     Color(0xFF00FFFF),

@@ -1,13 +1,14 @@
 import 'package:autolabel/core/constants.dart';
 import 'package:autolabel/core/editor_theme.dart';
-import 'package:autolabel/models/create_dataset_mode.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/editor_dropdown.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 class EngineConfigPanel extends StatelessWidget {
-  const EngineConfigPanel({super.key});
+  const EngineConfigPanel({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -20,12 +21,7 @@ class EngineConfigPanel extends StatelessWidget {
         storedModel != null && segmentationModelItems.contains(storedModel)
             ? storedModel
             : 'sam2-small';
-    final includeRetrieval = state.createDatasetMode == CreateDatasetMode.download &&
-        state.labelImagesEnabled;
-    String modelLabel(String id) => AppConstants.createSegmentationModelLabel(
-          id,
-          includeRetrieval: includeRetrieval,
-        );
+    String modelLabel(String id) => AppConstants.createSegmentationModelLabel(id);
 
     if (showSegmentationModel &&
         (storedModel == null ||
@@ -42,43 +38,64 @@ class EngineConfigPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (embedded) ...[
+          Text(
+            'Model',
+            style: EditorTheme.sectionHeaderStyle(context),
+          ),
+          const SizedBox(height: 8),
+          EditorDropdown(
+            value: selectedSegmentationModel,
+            items: segmentationModelItems,
+            itemLabel: modelLabel,
+            enabled: !running,
+            onChanged: state.setSegmentationModel,
+          ),
+        ] else ...[
+          Text(
+            'Model',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 132,
+                child: Text(
+                  'Model',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: EditorTheme.muted,
+                      ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: EditorDropdown(
+                  value: selectedSegmentationModel,
+                  items: segmentationModelItems,
+                  itemLabel: modelLabel,
+                  enabled: !running,
+                  onChanged: state.setSegmentationModel,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+
+    if (embedded) {
+      return content;
+    }
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Model',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: 132,
-                  child: Text(
-                    'Model',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: EditorTheme.muted,
-                        ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: EditorDropdown(
-                    value: selectedSegmentationModel,
-                    items: segmentationModelItems,
-                    itemLabel: modelLabel,
-                    enabled: !running,
-                    onChanged: state.setSegmentationModel,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+        child: content,
       ),
     );
   }

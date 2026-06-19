@@ -7,10 +7,12 @@ class PipelinePromptFields extends StatelessWidget {
     super.key,
     this.showMiningPrompt = false,
     this.enabled = true,
+    this.minimal = false,
   });
 
   final bool showMiningPrompt;
   final bool enabled;
+  final bool minimal;
 
   @override
   Widget build(BuildContext context) {
@@ -24,21 +26,21 @@ class PipelinePromptFields extends StatelessWidget {
           if (showMiningPrompt)
             PromptField(
               enabled: enabled,
-              labelText: 'Download prompt',
+              labelText: minimal ? 'Search' : 'Download prompt',
               hintText: 'e.g. street with cars',
               value: state.prompt,
               onChanged: state.setPrompt,
             ),
           PromptField(
             enabled: enabled,
-            labelText: 'Things prompt (instances)',
+            labelText: minimal ? 'Things' : 'Things prompt (instances)',
             hintText: 'e.g. car, person, bicycle',
             value: state.thingsPrompt,
             onChanged: state.setThingsPrompt,
           ),
           PromptField(
             enabled: enabled,
-            labelText: 'Stuff prompt (semantic)',
+            labelText: minimal ? 'Stuff' : 'Stuff prompt (semantic)',
             hintText: 'e.g. sky, road, grass, building',
             value: state.stuffPrompt,
             bottomSpacing: 0,
@@ -50,7 +52,9 @@ class PipelinePromptFields extends StatelessWidget {
 
     return PromptField(
       enabled: enabled,
-      labelText: showMiningPrompt ? 'Prompt' : 'Prompt / class name',
+      labelText: minimal
+          ? (showMiningPrompt ? 'Search' : 'Classes')
+          : (showMiningPrompt ? 'Prompt' : 'Prompt / class name'),
       hintText: 'e.g. red sports car',
       value: state.prompt,
       bottomSpacing: 0,

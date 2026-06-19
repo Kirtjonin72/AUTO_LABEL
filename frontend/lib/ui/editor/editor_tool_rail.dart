@@ -50,7 +50,9 @@ class EditorToolRail extends StatelessWidget {
                           icon: Icons.ads_click_rounded,
                           label: 'SAM',
                           active: activeTool == EditorInteractionTool.sam,
-                          activeColor: EditorTheme.accent,
+                          activeColor: EditorTheme.samAccent,
+                          idleIconColor:
+                              EditorTheme.samAccent.withValues(alpha: 0.62),
                           onTap: onSelectSam,
                         ),
                       ),
