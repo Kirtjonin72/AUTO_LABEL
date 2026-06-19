@@ -1,4 +1,4 @@
-/// Application-wide constants: networking, models, pipelines, and export formats.
+/// App-wide constants: backend URLs, SAM models, pipeline modes, export formats.
 class AppConstants {
   AppConstants._();
 
@@ -9,15 +9,6 @@ class AppConstants {
   static const healthUrl = 'http://127.0.0.1:8765/health';
 
   // --- Segmentation models (SAM 2 / SAM 3) ---
-
-  static const segmentationModels = [
-    'none',
-    'sam2-tiny',
-    'sam2-small',
-    'sam2-base-plus',
-    'sam2-large',
-    'sam3.1',
-  ];
 
   /// Editor sidebar list (SAM 2 point-click only; SAM 3.1 is Create-only).
   static const samSegmentationModels = [
@@ -65,24 +56,6 @@ class AppConstants {
     'panoptic',
   ];
 
-  static const detectionPipelineModes = ['detection'];
-
-  static const segmentationPipelineModes = [
-    'instance',
-    'semantic',
-    'panoptic',
-  ];
-
-  static List<String> pipelineModesForAnnotationMode(String? annotationMode) {
-    if (annotationMode == 'segmentation') {
-      return List<String>.from(segmentationPipelineModes);
-    }
-    if (annotationMode == 'bbox') {
-      return List<String>.from(detectionPipelineModes);
-    }
-    return List<String>.from(pipelineModes);
-  }
-
   static const pipelineModeLabels = {
     'detection': 'Object Detection',
     'instance': 'Instance segmentation',
@@ -105,9 +78,6 @@ class AppConstants {
     }
     return 'detection';
   }
-
-  static String annotationModeForPipelineMode(String pipelineMode) =>
-      pipelineMode == 'detection' ? 'bbox' : 'segmentation';
 
   // --- Export formats ---
 

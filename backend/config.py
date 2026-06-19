@@ -1,51 +1,47 @@
 from __future__ import annotations
 
-
-
 import os
 
 from pathlib import Path
 
-
+from backend.runtime_paths import (
+    checkpoints_dir,
+    install_root,
+    is_dev_install,
+    user_data_dir,
+)
 
 HOST = "127.0.0.1"
 
 PORT = 8765
 
+PROJECT_ROOT = install_root()
+CHECKPOINTS_DIR = checkpoints_dir(PROJECT_ROOT)
+try:
+    CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    import logging
 
+    logging.getLogger(__name__).error(
+        "Could not create checkpoints directory %s: %s",
+        CHECKPOINTS_DIR,
+        exc,
+    )
+    raise
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
-CHECKPOINTS_DIR = PROJECT_ROOT / "checkpoints"
-
-CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-
-
-
-USER_DATA_DIR = PROJECT_ROOT / "user_data"
-
+USER_DATA_DIR = user_data_dir(PROJECT_ROOT)
 PROJECTS_DIR = USER_DATA_DIR / "projects"
-
 USER_ENV_PATH = USER_DATA_DIR / ".env"
-
 USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 
-
-
 try:
-
     from dotenv import load_dotenv
 
-
-
-    load_dotenv(PROJECT_ROOT / ".env")
-
+    if is_dev_install(PROJECT_ROOT):
+        load_dotenv(PROJECT_ROOT / ".env")
     load_dotenv(USER_ENV_PATH, override=True)
-
 except ImportError:
-
     pass
 
 

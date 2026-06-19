@@ -35,13 +35,22 @@ class BackendProcessManager {
     }
 
     _projectRoot = ProjectPaths.projectRoot();
-    final python = ProjectPaths.pythonExecutable(_projectRoot!);
-    final mainScript = ProjectPaths.backendMainScript(_projectRoot!);
+    final release = ProjectPaths.isReleaseInstall(_projectRoot!);
+    final bundledBackend = ProjectPaths.bundledBackendExecutable(_projectRoot!);
 
-    if (!File(python).existsSync()) {
-      throw StateError(
-        'Python venv not found at backend/.venv. Run backend/setup_env.ps1 first.',
-      );
+    if (release) {
+      if (bundledBackend == null) {
+        throw StateError(
+          'Setup is not complete. Restart AUTOLABEL to try again.',
+        );
+      }
+    } else {
+      final python = ProjectPaths.pythonExecutable(_projectRoot!);
+      if (!File(python).existsSync()) {
+        throw StateError(
+          'Python venv not found at backend/.venv. Run backend/setup_env.ps1 first.',
+        );
+      }
     }
 
     await _freeBackendPortIfNeeded();
@@ -49,13 +58,31 @@ class BackendProcessManager {
     final logFile = File(ProjectPaths.backendLogFile(_projectRoot!));
     logFile.parent.createSync(recursive: true);
     _logSink = logFile.openWrite(mode: FileMode.append);
-    _logSink!.writeln('\n--- AUTOLABEL backend start ${DateTime.now().toIso8601String()} ---');
-
-    _process = await Process.start(
-      python,
-      [mainScript],
-      workingDirectory: _projectRoot,
+    _logSink!.writeln(
+      '\n--- AUTOLABEL backend start ${DateTime.now().toIso8601String()} ---',
     );
+
+    final env = Map<String, String>.from(Platform.environment);
+    env['AUTOLABEL_INSTALL_ROOT'] = _projectRoot!;
+    env['PYTHONPATH'] = _projectRoot!;
+
+    if (release && bundledBackend != null) {
+      _process = await Process.start(
+        bundledBackend,
+        const [],
+        workingDirectory: p.dirname(bundledBackend),
+        environment: env,
+        mode: ProcessStartMode.normal,
+      );
+    } else {
+      final python = ProjectPaths.pythonExecutable(_projectRoot!);
+      _process = await Process.start(
+        python,
+        const ['-m', 'backend.main'],
+        workingDirectory: _projectRoot,
+        environment: env,
+      );
+    }
 
     _process!.stdout.listen((data) {
       _logSink?.write(String.fromCharCodes(data));
@@ -70,7 +97,8 @@ class BackendProcessManager {
       }),
     );
 
-    await _waitForHealth();
+    final timeout = release ? const Duration(seconds: 180) : const Duration(seconds: 90);
+    await _waitForHealth(timeout: timeout);
   }
 
   Future<void> stop() async {
@@ -115,13 +143,30 @@ class BackendProcessManager {
   }
 
   Future<void> _waitForHealth({
-    Duration timeout = const Duration(seconds: 45),
+    Duration timeout = const Duration(seconds: 90),
   }) async {
     final client = HttpClient();
     final deadline = DateTime.now().add(timeout);
+    final process = _process;
     var delayMs = 50;
 
     while (DateTime.now().isBefore(deadline)) {
+      if (process != null) {
+        try {
+          final exitCode = await process.exitCode.timeout(Duration.zero);
+          client.close(force: true);
+          final logPath = _projectRoot == null
+              ? 'backend/logs/backend.log'
+              : ProjectPaths.userFacingLogHint(_projectRoot!);
+          throw StateError(
+            'Backend exited before it was ready (code $exitCode). '
+            'Check $logPath for details.',
+          );
+        } on TimeoutException {
+          // Backend process is still starting.
+        }
+      }
+
       try {
         final request = await client.getUrl(Uri.parse(AppConstants.healthUrl));
         final response = await request.close();
@@ -140,9 +185,9 @@ class BackendProcessManager {
     client.close(force: true);
     final logPath = _projectRoot == null
         ? 'backend/logs/backend.log'
-        : p.basename(ProjectPaths.backendLogFile(_projectRoot!));
+        : ProjectPaths.userFacingLogHint(_projectRoot!);
     throw TimeoutException(
-      'Backend did not become healthy in time. Check $logPath for errors.',
+      'AUTOLABEL did not start in time. Check $logPath for details.',
     );
   }
 }

@@ -28,7 +28,7 @@ class ControlsWorkspace extends StatelessWidget {
                     ),
               ),
               const SizedBox(height: 28),
-              const ControlsReference.full(),
+              const ControlsReference(),
             ],
           ),
         ),

@@ -1,7 +1,10 @@
 import 'package:autolabel/core/constants.dart';
 import 'package:autolabel/core/editor_theme.dart';
+import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/editor_dropdown.dart';
+import 'package:autolabel/ui/widgets/manage_models_link.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 /// Segmentation model picker for the editor sidebar.
 class EditorSamModelSelector extends StatelessWidget {
@@ -18,6 +21,12 @@ class EditorSamModelSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = context.watch<AppStateProvider>();
+
+    String modelLabel(String id) =>
+        '${AppConstants.segmentationModelLabel(id)}'
+        '${modelDropdownSuffix(state, id)}';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -31,10 +40,12 @@ class EditorSamModelSelector extends StatelessWidget {
         EditorDropdown(
           value: value,
           items: AppConstants.samSegmentationModels,
-          itemLabel: AppConstants.segmentationModelLabel,
+          itemLabel: modelLabel,
           enabled: enabled,
           onChanged: onChanged,
         ),
+        const SizedBox(height: 8),
+        ManageModelsLink(enabled: enabled),
       ],
     );
   }

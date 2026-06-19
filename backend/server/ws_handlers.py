@@ -1,5 +1,11 @@
-"""WebSocket command handlers grouped by domain."""
+"""WebSocket command router (Flutter ↔ backend).
 
+Handlers grouped by domain:
+- engine: AI config, models, Wikimedia contact, stop agent
+- projects: project CRUD
+- streaming: run_agent, run_pipeline, download_model (live progress)
+- annotations: dataset, annotations, SAM click, preload
+"""
 from __future__ import annotations
 
 import asyncio
@@ -31,6 +37,12 @@ async def dispatch_command(
 
     command = message.get("command")
     payload = message.get("payload", {})
+
+    if command == "list_models":
+        from backend.ai.model_catalog import list_models_status
+        from backend.utils.ai_executor import run_in_ai_thread
+
+        return await run_in_ai_thread(list_models_status)
 
     response = handle_engine_command(command, payload, services)
     if response is not None:
@@ -115,6 +127,31 @@ def handle_engine_command(
             "accepted": agent_stopped or pipeline_stopped,
         }
 
+    if command == "uninstall_model":
+        from backend.ai.model_catalog import uninstall_model
+
+        if services.pipeline_service.is_running() or services.agent.is_running():
+            return {
+                "type": "error",
+                "message": "Cannot uninstall models while labeling or downloading is in progress.",
+            }
+
+        model_id = str(payload.get("model_id") or "").strip()
+        if not model_id:
+            return {"type": "error", "message": "model_id is required"}
+
+        try:
+            services.factory.release_labeling_memory()
+            uninstall_model(model_id)
+        except FileNotFoundError as exc:
+            return {"type": "error", "message": str(exc)}
+        except ValueError as exc:
+            return {"type": "error", "message": str(exc)}
+        except OSError as exc:
+            return {"type": "error", "message": f"Could not uninstall model: {exc}"}
+
+        return {"type": "model_uninstalled", "model_id": model_id}
+
     return None
 
 
@@ -195,7 +232,62 @@ async def handle_streaming_command(
             )
         return True
 
+    if command == "download_model":
+        await _stream_model_download(payload, websocket)
+        return True
+
     return False
+
+
+async def _stream_model_download(payload: dict[str, Any], websocket: WebSocket) -> None:
+    from backend.ai.model_catalog import download_model
+
+    model_id = str(payload.get("model_id") or "").strip()
+    if not model_id:
+        await websocket.send_text(
+            json.dumps({"type": "error", "message": "model_id is required"})
+        )
+        return
+
+    loop = asyncio.get_running_loop()
+    progress_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    def on_progress(phase: str, percent: float | None, message: str) -> None:
+        event: dict[str, Any] = {
+            "type": "model_download_progress",
+            "model_id": model_id,
+            "phase": phase,
+            "message": message,
+        }
+        if percent is not None:
+            event["percent"] = percent
+        loop.call_soon_threadsafe(progress_queue.put_nowait, event)
+
+    async def pump_progress() -> None:
+        while True:
+            event = await progress_queue.get()
+            if event is None:
+                break
+            await websocket.send_text(json.dumps(event))
+
+    pump_task = asyncio.create_task(pump_progress())
+
+    def _download() -> None:
+        download_model(model_id, on_progress=on_progress)
+
+    try:
+        await run_in_ai_thread(_download)
+        await websocket.send_text(
+            json.dumps({"type": "model_download_complete", "model_id": model_id})
+        )
+    except Exception as exc:
+        logger.exception("download_model failed for %s", model_id)
+        await websocket.send_text(
+            json.dumps({"type": "error", "message": str(exc)})
+        )
+    finally:
+        await progress_queue.put(None)
+        await pump_task
 
 
 def handle_annotation_command(

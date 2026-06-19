@@ -1,8 +1,13 @@
+/// Root widget for AUTOLABEL.
+///
+/// Creates the global [AppStateProvider] (state + backend), applies the dark
+/// editor theme, and shows [HomeScreen]. Shuts down the backend on dispose.
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/screens/home_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 class AutolabelApp extends StatefulWidget {
   const AutolabelApp({super.key});
 

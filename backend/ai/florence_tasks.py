@@ -10,8 +10,6 @@ from PIL import Image
 from backend.ai.loaders.florence import FlorenceModelHandle
 
 TASK_PHRASE_GROUNDING = "<CAPTION_TO_PHRASE_GROUNDING>"
-TASK_OPEN_VOCAB = "<OPEN_VOCABULARY_DETECTION>"
-TASK_REGION_CATEGORY = "<REGION_TO_CATEGORY>"
 
 
 @dataclass(frozen=True)
@@ -108,55 +106,6 @@ def _scores_from_result(result: dict[str, Any], count: int) -> list[float]:
         except (TypeError, ValueError):
             scores.append(1.0)
     return scores
-
-
-def open_vocabulary_detection(
-    handle: FlorenceModelHandle,
-    image: Image.Image,
-    class_names: list[str],
-) -> list[Detection]:
-    vocab = ".".join(name.strip() for name in class_names if name.strip())
-    task = f"{TASK_OPEN_VOCAB} {vocab}"
-    result = _run_task(handle, image, task)
-    bboxes = result.get("bboxes") or []
-    labels = result.get("bboxes_labels") or result.get("labels") or []
-    scores = _scores_from_result(result, len(bboxes))
-    return [
-        Detection(
-            label=str(labels[i]) if i < len(labels) else class_names[0],
-            bbox_xyxy=(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
-            score=scores[i],
-        )
-        for i, bbox in enumerate(bboxes)
-        if len(bbox) >= 4
-    ]
-
-
-def _loc_token(value: float, size: int) -> str:
-    coord = int(max(0, min(999, round(value / max(size, 1) * 1000))))
-    return f"<loc_{coord}>"
-
-
-def region_to_category(
-    handle: FlorenceModelHandle,
-    image: Image.Image,
-    bbox_xyxy: tuple[float, float, float, float],
-) -> str:
-    x1, y1, x2, y2 = bbox_xyxy
-    loc = (
-        f"{_loc_token(x1, image.width)}{_loc_token(y1, image.height)}"
-        f"{_loc_token(x2, image.width)}{_loc_token(y2, image.height)}"
-    )
-    task = f"{TASK_REGION_CATEGORY}{loc}"
-    result = _run_task(handle, image, task)
-    labels = result.get("labels") or result.get("bboxes_labels") or []
-    if labels:
-        return str(labels[0])
-    if isinstance(result, dict):
-        for value in result.values():
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return "unknown"
 
 
 def numpy_rgb_to_pil(image_rgb: np.ndarray) -> Image.Image:

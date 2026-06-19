@@ -1,3 +1,8 @@
+# Code guide
+
+English documentation for every project module. See **[docs/CODEBASE.md](docs/CODEBASE.md)**.
+
+---
 
 ## Project: High-Performance Local Auto-Labeling Desktop App (Flutter + Python)
 
@@ -26,12 +31,12 @@ Local AI runs in VRAM with **FP16** where supported:
 | Model | Checkpoints | Pipeline prompting | Editor (click) |
 |-------|-------------|-------------------|----------------|
 | **SAM 2.1** Tiny / Small / Base+ / Large | Auto-download from Meta URLs on first use | Florence-2 boxes → SAM masks; semantic/panoptic via auto-masks + Florence | Point prompts |
-| **SAM 3.1** | Bundled `checkpoints/sam3.1_multiplex.pt` (developer build with `HF_TOKEN`) | Direct **text prompts** for instance, semantic, and panoptic | **Not available** — Create/pipeline only |
+| **SAM 3.1** | Auto-download from Hugging Face on first use (`checkpoints/sam3.1_multiplex.pt`) | Direct **text prompts** for instance, semantic, and panoptic | **Not available** — Create/pipeline only |
 | **None** | — | Detection only (Florence-2 boxes) | — |
 
 **Default recommendation:** `sam2-small` — works out of the box without Hugging Face or a bundled SAM 3 checkpoint.
 
-**SAM 3.1 build note:** End users do not need `HF_TOKEN`. Only the developer uses it once to download and bundle `sam3.1_multiplex.pt` via `backend/download_sam3_checkpoint.py` or `setup_env.ps1`.
+**SAM 3.1 note:** End users do not need a bundled checkpoint. Weights download on first use when SAM 3.1 is selected (same as SAM 2 / Florence / CLIP). `HF_TOKEN` is only needed on a dev machine if you run `download_sam3_checkpoint.py` manually for local testing.
 
 **Dynamic lazy loading:** Models occupy 0 MB VRAM until requested. Changing engine config offloads the previous model (`del model`, `torch.cuda.empty_cache()`) before loading the next.
 
@@ -428,12 +433,76 @@ powershell -ExecutionPolicy Bypass -File run_windows.ps1
 **Other scripts:** `frontend/install_flutter.ps1`, `frontend/flutter.ps1`, `frontend/enable_developer_mode.ps1`.
 
 **Checkpoints:**
-- **SAM 2.1:** auto-download to `checkpoints/` on first use
-- **SAM 3.1:** developer bundles `checkpoints/sam3.1_multiplex.pt` with `HF_TOKEN`
+- **All models (SAM 2.1, SAM 3.1, Florence-2, CLIP):** auto-download to `checkpoints/` on first use when selected in Create or the Editor — **never bundled in the installer**
 
 **After Python changes:** restart backend (close/reopen app, or restart `python main.py`). Flutter **hot reload does not** reload Python. Use hot **restart** (`R`) after Dart structural changes.
 
 **Logs:** `backend/logs/backend.log`, `backend/logs/crash.log`
+
+---
+
+### RELEASE BUILD (Windows + macOS installers)
+
+**Goal:** Ship a thin client installer (~50 MB) with no developer `.env`, no `user_data/`, no model weights, and no embedded AI engine. On first launch the app detects NVIDIA GPU/drivers and downloads the matching runtime (CUDA or CPU) into `%LOCALAPPDATA%\AUTOLABEL\runtime\`.
+
+**Before building:**
+1. Remove personal paths from UI strings (no dev machine paths in hints).
+2. Ensure repo root `.env` is **not** copied (build scripts denylist it).
+3. **Do not bundle model weights** (SAM, Florence, CLIP, etc.). Clients download them on first use when selecting a model in Create or the Editor. The audit fails if `.pt` / `.bin` / `.safetensors` files appear in staging.
+4. **Do not bundle the AI engine in the thin installer** — audit fails if `autolabel_backend/` is present unless you pass `-FullBundle` (QA only).
+
+**Windows (on your dev PC):**
+```powershell
+# 1. Backend venv ready: backend\setup_env.ps1
+# 2. Build runtime zips (cuda + cpu) and update manifest:
+powershell -ExecutionPolicy Bypass -File scripts\build_runtime_artifacts.ps1 -Variant all
+# Optional: publish zips and set download URLs:
+#   $env:AUTOLABEL_RUNTIME_BASE_URL = "https://github.com/you/releases/download/v0.1.0"
+#   powershell -ExecutionPolicy Bypass -File scripts\build_runtime_artifacts.ps1 -Variant all
+
+# 3. Thin staging + audit + installer (requires Inno Setup 6):
+powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1 -BuildInstaller
+# Output: release\staging\ (~50 MB) and release\AUTOLABEL-Setup.exe
+
+# QA only — embed backend in installer (old ~5 GB layout):
+powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1 -FullBundle -BuildInstaller
+```
+
+**Local testing without CDN:** set `AUTOLABEL_RUNTIME_DIR` to `release\runtimes` before launching the installed app.
+
+**macOS (on a Mac with Xcode + Flutter):**
+```bash
+chmod +x scripts/package_release.sh scripts/build_backend.sh scripts/audit_release.sh
+./scripts/package_release.sh
+# Output: release/staging-macos/ and release/AUTOLABEL-macOS.dmg
+```
+
+**Audit only:**
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\audit_release.ps1
+```
+
+**Client data paths (created on first run, never bundled):**
+- Windows: `%LOCALAPPDATA%\AUTOLABEL\user_data`
+- Windows runtime: `%LOCALAPPDATA%\AUTOLABEL\runtime\`
+- Windows models: `%LOCALAPPDATA%\AUTOLABEL\checkpoints\`
+- macOS: `~/Library/Application Support/AUTOLABEL/user_data`
+
+**Thin install layout:**
+```
+{InstallDir}/
+  autolabel.exe
+  data/
+  runtime_manifest.json
+  licenses/
+  CLIENT_README.txt
+```
+
+**Models (not in installer):** Downloaded on first use into `%LOCALAPPDATA%\AUTOLABEL\checkpoints\` when the user picks a model in Create or the Editor.
+
+**SmartScreen:** Unsigned installers show "Windows protected your PC" — use More info → Run anyway, or sign with Authenticode when available.
+
+**Code signing (optional):** Windows Authenticode / Apple Developer ID reduces OS security warnings.
 
 ---
 

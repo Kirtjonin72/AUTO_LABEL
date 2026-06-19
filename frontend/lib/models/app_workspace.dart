@@ -2,6 +2,7 @@ enum AppWorkspace {
   projects,
   createDataset,
   editor,
+  models,
   tools,
   controls,
   legal,

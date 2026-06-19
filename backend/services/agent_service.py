@@ -147,6 +147,9 @@ class GlobalMiningAgent:
         self._cancel_event.set()
         return True
 
+    def is_running(self) -> bool:
+        return self._cancel_event is not None
+
     async def run(self, payload: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         try:
             request = AgentRequest.from_payload(payload)
@@ -171,6 +174,31 @@ class GlobalMiningAgent:
         except ValueError as exc:
             yield {"type": "error", "message": str(exc)}
             return
+
+        from backend.ai.model_catalog import (
+            CLIP_MODEL_ID,
+            assert_labeling_models_installed,
+            assert_model_installed,
+        )
+        from backend.ai.model_errors import ModelNotInstalledError
+
+        if not request.mining_turbo:
+            try:
+                assert_model_installed(CLIP_MODEL_ID)
+            except ModelNotInstalledError as exc:
+                yield {"type": "error", "message": str(exc)}
+                return
+
+        if request.label_images:
+            try:
+                assert_labeling_models_installed(
+                    pipeline_mode=request.pipeline_mode,
+                    segmentation_model=self._factory.config.segmentation_model,
+                    detection_model=self._factory.config.detection_model,
+                )
+            except ModelNotInstalledError as exc:
+                yield {"type": "error", "message": str(exc)}
+                return
 
         probe_cache = Path(tempfile.mkdtemp(prefix="autolabel_source_plan_"))
         try:

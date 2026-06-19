@@ -12,6 +12,7 @@ dependencies:
   provider: ^6.1.2
   web_socket_channel: ^3.0.1
   path: ^1.9.0
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_lints: ^5.0.0
@@ -22,6 +23,7 @@ flutter:
     - assets/icons/eraser.png
     - assets/licenses/THIRD_PARTY_NOTICES.md
     - assets/licenses/SAM-LICENSE.txt
+    - assets/runtime_manifest.json
   fonts:
     - family: ExpletusSans
       fonts:

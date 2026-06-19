@@ -1,0 +1,29 @@
+﻿{
+    "version":  "0.1.0",
+    "runtimes":  {
+                     "cuda-cu126":  {
+                                        "id":  "cuda-cu126",
+                                        "folder":  "cuda",
+                                        "label":  "NVIDIA GPU (CUDA 12.6)",
+                                        "min_driver_version":  525,
+                                        "filename":  "autolabel-runtime-cuda-cu126-0.1.0.zip",
+                                        "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cuda-cu126-0.1.0.zip",
+                                        "sha256":  "4687de483cb947ed73398c8c793cbabd253373e189d7a5cfea4154b11fcb7dd5",
+                                        "size_bytes":  2847518387,
+                                        "part_filenames":  [
+                                                               "autolabel-runtime-cuda-cu126-0.1.0.part1",
+                                                               "autolabel-runtime-cuda-cu126-0.1.0.part2"
+                                                           ]
+                                    },
+                     "cpu":  {
+                                 "id":  "cpu",
+                                 "folder":  "cpu",
+                                 "label":  "CPU",
+                                 "min_driver_version":  0,
+                                 "filename":  "autolabel-runtime-cpu-0.1.0.zip",
+                                 "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cpu-0.1.0.zip",
+                                 "sha256":  "547fc3518ded18bd2021b287cc7a813d024f484e4666c46f482508a7e5e954af",
+                                 "size_bytes":  292922153
+                             }
+                 }
+}

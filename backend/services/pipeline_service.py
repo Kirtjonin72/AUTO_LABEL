@@ -97,6 +97,9 @@ class PipelineService:
         self._cancel_event.set()
         return True
 
+    def is_running(self) -> bool:
+        return self._cancel_event is not None
+
     def _is_cancelled(self) -> bool:
         return self._cancel_event is not None and self._cancel_event.is_set()
 
@@ -142,6 +145,19 @@ class PipelineService:
         request = PipelineRequest.from_payload(payload)
         if request.engine_config:
             self._factory.update_config(request.engine_config)
+
+        from backend.ai.model_catalog import assert_labeling_models_installed
+        from backend.ai.model_errors import ModelNotInstalledError
+
+        try:
+            assert_labeling_models_installed(
+                pipeline_mode=request.pipeline_mode,
+                segmentation_model=self._factory.config.segmentation_model,
+                detection_model=self._factory.config.detection_model,
+            )
+        except ModelNotInstalledError as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
 
         runner = _PIPELINE_RUNNERS.get(request.pipeline_mode)
         if runner is None:

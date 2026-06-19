@@ -12,8 +12,12 @@ frontend/**/flutter_export_environment.sh
 # Project-specific
 user_data/
 backend/.venv/
+backend/.venv-cpu/
 backend/checkpoints/
 checkpoints/
+release/
+dist/
+build/pyinstaller/
 *.part
 
 # Byte-compiled / optimized / DLL files

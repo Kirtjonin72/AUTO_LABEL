@@ -23,11 +23,18 @@ class FlorenceModelHandle:
         if self.model is not None:
             return
 
+        from backend.ai.model_catalog import assert_model_installed
+
+        assert_model_installed(self.spec.id)
         logger.info("Loading Florence-2: %s", self.spec.hf_model_id)
-        self.processor = AutoProcessor.from_pretrained(self.spec.hf_model_id)
+        self.processor = AutoProcessor.from_pretrained(
+            self.spec.hf_model_id,
+            local_files_only=True,
+        )
         self.model = Florence2ForConditionalGeneration.from_pretrained(
             self.spec.hf_model_id,
             torch_dtype=self.dtype,
+            local_files_only=True,
         ).to(self.device)
         self.model.eval()
 

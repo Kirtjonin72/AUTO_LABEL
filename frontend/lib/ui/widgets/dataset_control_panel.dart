@@ -1,11 +1,11 @@
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/dataset_image_source.dart';
-import 'package:autolabel/ui/widgets/controls_reference.dart';
 import 'package:autolabel/ui/widgets/engine_config_panel.dart';
 import 'package:autolabel/ui/widgets/export_format_panel.dart';
 import 'package:autolabel/ui/widgets/info_callout.dart';
 import 'package:autolabel/ui/widgets/label_with_info_row.dart';
 import 'package:autolabel/ui/widgets/mining_contact_field.dart';
+import 'package:autolabel/ui/widgets/manage_models_link.dart';
 import 'package:autolabel/ui/widgets/pipeline_prompt_fields.dart';
 import 'package:autolabel/ui/widgets/prompt_field.dart';
 import 'package:autolabel/ui/widgets/prompt_help_text.dart';
@@ -31,7 +31,6 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
   final _countFocusNode = FocusNode();
   final _folderPicker = const FolderPickerService();
   bool _showPromptHelp = false;
-  bool _showControlsHelp = false;
 
   @override
   void initState() {
@@ -242,7 +241,7 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
               enabled: !running,
               decoration: InputDecoration(
                 labelText: 'Folder',
-                hintText: r'C:\Users\Miguel\Desktop\mi_dataset',
+                hintText: r'C:\Datasets\mi_proyecto',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   tooltip: 'Browse',
@@ -254,23 +253,6 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
             ),
             if (!local) ...[
               const SizedBox(height: 20),
-              ControlsSectionHeader(
-                enabled: !running,
-                infoExpanded: _showControlsHelp,
-                onInfoPressed: () =>
-                    setState(() => _showControlsHelp = !_showControlsHelp),
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-                alignment: Alignment.topCenter,
-                child: _showControlsHelp
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 12),
-                        child: ControlsReference.compact(state: state),
-                      )
-                    : const SizedBox.shrink(),
-              ),
               MiningContactField(enabled: !running),
               const SizedBox(height: 12),
               RetrievalSourceSelector(enabled: !running, minimal: true),
@@ -302,6 +284,15 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                   ],
                 ),
               ),
+              if (!state.showLabelingConfig) ...[
+                const SizedBox(height: 8),
+                ManageModelsLink(
+                  enabled: !running,
+                  hint: state.needsClipInstallHint
+                      ? 'CLIP filtering is enabled but CLIP is not installed.'
+                      : null,
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _countController,
@@ -333,23 +324,6 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
             ],
             if (local) ...[
               const SizedBox(height: 20),
-              ControlsSectionHeader(
-                enabled: !running,
-                infoExpanded: _showControlsHelp,
-                onInfoPressed: () =>
-                    setState(() => _showControlsHelp = !_showControlsHelp),
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-                alignment: Alignment.topCenter,
-                child: _showControlsHelp
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 12),
-                        child: ControlsReference.compact(state: state),
-                      )
-                    : const SizedBox.shrink(),
-              ),
               InputDecorator(
                 decoration: const InputDecoration(
                   contentPadding: EdgeInsets.fromLTRB(12, 0, 4, 0),
@@ -428,7 +402,10 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
               ),
               if (state.pipelineMode != 'detection') ...[
                 const SizedBox(height: 12),
-                const EngineConfigPanel(embedded: true),
+                const EngineConfigPanel(),
+              ] else ...[
+                const SizedBox(height: 12),
+                ManageModelsLink(enabled: !running),
               ],
               const SizedBox(height: 12),
               const ExportFormatPanel(embedded: true),

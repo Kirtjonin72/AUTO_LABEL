@@ -1,3 +1,7 @@
+/// WebSocket client for the Python backend.
+///
+/// - Persistent connection for editor RPC (one in-flight request).
+/// - Ephemeral connections for streaming: agent, pipeline, model download.
 import 'dart:async';
 import 'dart:convert';
 
@@ -353,6 +357,88 @@ class BackendWebSocketService {
       {},
       acceptTypes: ['retrieval_sources'],
     );
+  }
+
+  Future<Map<String, dynamic>> listModels() {
+    return request(
+      'list_models',
+      {},
+      acceptTypes: ['models_status'],
+      timeout: const Duration(minutes: 2),
+    );
+  }
+
+  Future<Map<String, dynamic>> uninstallModel(String modelId) {
+    return request(
+      'uninstall_model',
+      {'model_id': modelId},
+      acceptTypes: ['model_uninstalled', 'error'],
+      timeout: const Duration(minutes: 5),
+    );
+  }
+
+  Stream<Map<String, dynamic>> downloadModel(String modelId) async* {
+    final channel = WebSocketChannel.connect(Uri.parse(AppConstants.wsUrl));
+    final controller = StreamController<Map<String, dynamic>>();
+    var finished = false;
+
+    void finish(Map<String, dynamic> event) {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      if (!controller.isClosed) {
+        controller.add(event);
+        controller.close();
+      }
+    }
+
+    late StreamSubscription<dynamic> subscription;
+    subscription = channel.stream.listen(
+      (raw) {
+        try {
+          final event = jsonDecode(raw as String) as Map<String, dynamic>;
+          final type = event['type'] as String?;
+          if (type == 'model_download_complete' || type == 'error') {
+            finish(event);
+            return;
+          }
+          if (type == 'model_download_progress' && !controller.isClosed) {
+            controller.add(event);
+          }
+        } catch (error) {
+          finish({'type': 'error', 'message': 'Invalid backend payload: $error'});
+        }
+      },
+      onError: (Object error) {
+        finish({'type': 'error', 'message': error.toString()});
+      },
+      onDone: () {
+        if (!finished) {
+          finish({'type': 'error', 'message': 'Backend connection closed'});
+        }
+      },
+    );
+
+    channel.sink.add(jsonEncode({
+      'command': 'download_model',
+      'payload': {'model_id': modelId},
+    }));
+
+    try {
+      yield* controller.stream.timeout(
+        const Duration(hours: 2),
+        onTimeout: (sink) {
+          finish({
+            'type': 'error',
+            'message': 'Model download timed out after 2 hours',
+          });
+        },
+      );
+    } finally {
+      await subscription.cancel();
+      await channel.sink.close();
+    }
   }
 
   Future<Map<String, dynamic>> getMiningContact() {

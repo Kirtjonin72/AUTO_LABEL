@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import torch
-
+from backend.ai.model_errors import ModelNotInstalledError
 from backend.ai.registry import SAM2_MODELS, Sam2Spec, sam2_config_path, sam2_download_url
 from backend.config import CHECKPOINTS_DIR
 
@@ -14,13 +14,69 @@ logger = logging.getLogger(__name__)
 
 _MIN_CKPT_BYTES = 1_000_000
 
+ProgressCallback = Callable[[str, float | None, str], None]
+
+_SAM2_LABELS = {
+    "sam2-tiny": "SAM 2.1 Tiny",
+    "sam2-small": "SAM 2.1 Small",
+    "sam2-base-plus": "SAM 2.1 Base+",
+    "sam2-large": "SAM 2.1 Large",
+}
+
+
+def sam2_catalog_label(spec: Sam2Spec) -> str:
+    return _SAM2_LABELS.get(spec.id, f"SAM 2.1 {spec.title}")
+
+
+def is_sam2_checkpoint_installed(spec: Sam2Spec) -> bool:
+    dest = CHECKPOINTS_DIR / spec.checkpoint_file
+    return dest.is_file() and dest.stat().st_size >= _MIN_CKPT_BYTES
+
+
+def require_sam2_checkpoint(spec: Sam2Spec) -> Path:
+    if not is_sam2_checkpoint_installed(spec):
+        label = sam2_catalog_label(spec)
+        raise ModelNotInstalledError(spec.id, label)
+    return CHECKPOINTS_DIR / spec.checkpoint_file
+
+
+def download_sam2_checkpoint(
+    spec: Sam2Spec,
+    on_progress: ProgressCallback | None = None,
+) -> Path:
+    dest = CHECKPOINTS_DIR / spec.checkpoint_file
+    if is_sam2_checkpoint_installed(spec):
+        if on_progress is not None:
+            on_progress("complete", 100.0, "Already installed")
+        return dest
+
+    logger.info("Downloading SAM 2.1 checkpoint: %s", spec.checkpoint_file)
+    if on_progress is not None:
+        on_progress("download", 0.0, f"Downloading {spec.checkpoint_file}...")
+
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    def _reporthook(blocknum: int, blocksize: int, totalsize: int) -> None:
+        if on_progress is None or totalsize <= 0:
+            return
+        downloaded = min(blocknum * blocksize, totalsize)
+        percent = downloaded * 100.0 / totalsize
+        on_progress("download", percent, f"Downloading {spec.checkpoint_file}...")
+
+    urllib.request.urlretrieve(sam2_download_url(spec), tmp, reporthook=_reporthook)
+    tmp.replace(dest)
+
+    if on_progress is not None:
+        on_progress("complete", 100.0, "Download complete")
+    return dest
+
 
 class Sam2ModelHandle:
     def __init__(self, spec: Sam2Spec, device: str) -> None:
         self.spec = spec
         self.device = device
         self.predictor: Any = None
-        self._mask_generator: Any = None
 
     def load(self) -> None:
         if self.predictor is not None:
@@ -29,44 +85,15 @@ class Sam2ModelHandle:
         from sam2.build_sam import build_sam2
         from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-        checkpoint = _ensure_checkpoint(self.spec)
+        checkpoint = require_sam2_checkpoint(self.spec)
         config_path = sam2_config_path(self.spec)
 
         logger.info("Loading SAM 2.1: %s", self.spec.id)
         model = build_sam2(str(config_path), str(checkpoint), device=self.device)
         self.predictor = SAM2ImagePredictor(model)
 
-    def get_mask_generator(self) -> Any:
-        if self.predictor is None:
-            raise RuntimeError("SAM 2.1 must be loaded before generating automatic masks")
-
-        if self._mask_generator is None:
-            from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
-
-            self._mask_generator = SAM2AutomaticMaskGenerator(
-                self.predictor.model,
-                points_per_side=12,
-                pred_iou_thresh=0.86,
-                stability_score_thresh=0.92,
-                min_mask_region_area=100,
-            )
-        return self._mask_generator
-
     def unload(self) -> None:
         self.predictor = None
-        self._mask_generator = None
-
-
-def _ensure_checkpoint(spec: Sam2Spec) -> Path:
-    dest = CHECKPOINTS_DIR / spec.checkpoint_file
-    if dest.is_file() and dest.stat().st_size >= _MIN_CKPT_BYTES:
-        return dest
-
-    logger.info("Downloading SAM 2.1 checkpoint: %s", spec.checkpoint_file)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    urllib.request.urlretrieve(sam2_download_url(spec), tmp)
-    tmp.replace(dest)
-    return dest
 
 
 def create_sam2_handle(model_id: str, device: str) -> Sam2ModelHandle:

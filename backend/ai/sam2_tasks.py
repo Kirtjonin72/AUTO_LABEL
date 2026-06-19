@@ -123,23 +123,3 @@ def segment_from_points(
         masks = masks.squeeze(1)
     best_idx = int(np.argmax(scores))
     return (masks[best_idx] > 0).astype(np.uint8)
-
-
-def automatic_masks(
-    handle: Sam2ModelHandle,
-    image_rgb: np.ndarray,
-) -> list[SegmentMask]:
-    image_rgb = _ensure_rgb_uint8(image_rgb)
-    raw_masks = handle.get_mask_generator().generate(image_rgb)
-    segments: list[SegmentMask] = []
-    for item in raw_masks:
-        mask = item["segmentation"].astype(np.uint8)
-        x, y, w, h = item["bbox"]
-        segments.append(
-            SegmentMask(
-                mask=mask,
-                score=float(item.get("predicted_iou", 1.0)),
-                bbox_xyxy=(float(x), float(y), float(x + w), float(y + h)),
-            )
-        )
-    return segments

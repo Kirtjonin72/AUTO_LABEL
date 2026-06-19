@@ -35,19 +35,30 @@ class ExportLabelsButton extends StatelessWidget {
     final running = state.isRunningAgent || state.syncingExports;
     final enabled = state.editorReady && state.canExportLabels && !running;
 
-    return OutlinedButton.icon(
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.center,
+      ),
       onPressed: enabled ? () => runExportLabels(context) : null,
-      icon: state.syncingExports
-          ? SizedBox(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (state.syncingExports)
+            SizedBox(
               width: compact ? 16 : 18,
               height: compact ? 16 : 18,
               child: const CircularProgressIndicator(strokeWidth: 2),
             )
-          : Icon(
+          else
+            Icon(
               state.hasExportedLabels ? Icons.sync : Icons.upload,
               size: compact ? 18 : null,
             ),
-      label: Text(state.exportLabelsButtonLabel),
+          const SizedBox(width: 8),
+          Text(state.exportLabelsButtonLabel),
+        ],
+      ),
     );
   }
 }

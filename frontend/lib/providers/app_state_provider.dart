@@ -1,3 +1,9 @@
+/// Global application state (Provider).
+///
+/// Owns projects, active tab, AI engine config, prompts, web download, model
+/// installation, editor (annotations, SAM, brush), and Python backend WebSocket I/O.
+///
+/// See `docs/CODEBASE.md` for a full responsibility map.
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -16,9 +22,12 @@ import 'package:autolabel/models/grid_explorer_sort.dart';
 import 'package:autolabel/models/editor_category.dart';
 import 'package:autolabel/models/engine_config.dart';
 import 'package:autolabel/models/label_annotation.dart';
+import 'package:autolabel/models/model_install_status.dart';
 import 'package:autolabel/models/retrieval_source.dart';
 import 'package:autolabel/services/backend_process_manager.dart';
+import 'package:autolabel/services/runtime_bootstrap_service.dart';
 import 'package:autolabel/services/websocket_service.dart';
+import 'package:autolabel/core/project_paths.dart';
 import 'package:autolabel/utils/annotation_hit_test.dart';
 import 'package:autolabel/ui/widgets/project_cover_image.dart';
 import 'package:flutter/foundation.dart';
@@ -27,8 +36,10 @@ class AppStateProvider extends ChangeNotifier {
   AppStateProvider({
     BackendProcessManager? processManager,
     BackendWebSocketService? webSocketService,
+    RuntimeBootstrapService? runtimeBootstrap,
   })  : _processManager = processManager ?? BackendProcessManager(),
-        _webSocketService = webSocketService ?? BackendWebSocketService();
+        _webSocketService = webSocketService ?? BackendWebSocketService(),
+        _runtimeBootstrap = runtimeBootstrap ?? RuntimeBootstrapService();
 
   static const _undoMax = 50;
   static const _annotationCacheMax = 128;
@@ -38,12 +49,14 @@ class AppStateProvider extends ChangeNotifier {
 
   final BackendProcessManager _processManager;
   final BackendWebSocketService _webSocketService;
+  final RuntimeBootstrapService _runtimeBootstrap;
 
   bool _initializing = true;
   bool _backendReady = false;
   bool _isRunningAgent = false;
   bool _agentStopPending = false;
   String? _statusMessage;
+  double? _bootstrapProgress;
   AgentProgress _progress = const AgentProgress(
     phase: AgentPhase.idle,
     current: 0,
@@ -74,6 +87,11 @@ class AppStateProvider extends ChangeNotifier {
   String _miningContactEmail = '';
   bool _miningContactConfigured = false;
   bool _miningTurboEnabled = false;
+  final Map<String, ModelInstallStatus> _modelInstallStatus = {};
+  final Set<String> _modelDownloadsInFlight = {};
+  String? _modelsCheckpointsDir;
+  int _modelsInstalledCount = 0;
+  int _modelsTotalSizeBytes = 0;
 
   String? _editorFolder;
   AutolabelProject? _activeProject;
@@ -125,6 +143,8 @@ class AppStateProvider extends ChangeNotifier {
   final List<List<LabelAnnotation>> _undoStack = [];
   final List<List<LabelAnnotation>> _redoStack = [];
 
+  // --- Getters: backend and agent state ---
+
   bool get initializing => _initializing;
   bool get backendReady => _backendReady;
   bool get isRunningAgent => _isRunningAgent;
@@ -134,6 +154,7 @@ class AppStateProvider extends ChangeNotifier {
       _isRunningAgent && _progress.phase == AgentPhase.labeling;
   bool get agentStopPending => _agentStopPending;
   String? get statusMessage => _statusMessage;
+  double? get bootstrapProgress => _bootstrapProgress;
   AgentProgress get progress => _progress;
   EngineConfig get engineConfig => _engineConfig;
   AppWorkspace get workspace => _workspace;
@@ -186,6 +207,65 @@ class AppStateProvider extends ChangeNotifier {
   String get miningContactEmail => _miningContactEmail;
   bool get miningContactConfigured => _miningContactConfigured;
   bool get miningTurboEnabled => _miningTurboEnabled;
+  List<ModelInstallStatus> get modelInstallEntries =>
+      List.unmodifiable(_modelInstallStatus.values);
+  bool isModelInstalled(String modelId) =>
+      _modelInstallStatus[modelId]?.installed ?? false;
+  bool get selectedSegmentationModelInstalled {
+    final model = _engineConfig.segmentationModel;
+    if (model == null || model == 'none') {
+      return true;
+    }
+    return isModelInstalled(model);
+  }
+  bool get clipModelInstalled => isModelInstalled('clip-retrieval');
+  bool get needsClipInstallHint =>
+      usesWebSource && !_miningTurboEnabled && !clipModelInstalled;
+  String? get modelsCheckpointsDir => _modelsCheckpointsDir;
+  int get modelsInstalledCount => _modelsInstalledCount;
+  int get modelsTotalSizeBytes => _modelsTotalSizeBytes;
+  bool get canManageModels => _backendReady && !_isRunningAgent;
+
+  static const _modelsTabHint = 'Open the Models tab and tap Install.';
+
+  String? _missingModelMessage(String modelId) {
+    final entry = _modelInstallStatus[modelId];
+    final label = entry?.label ?? modelId;
+    return '$label is not installed. $_modelsTabHint';
+  }
+
+  String? validateRequiredModelsForLabeling() {
+    if (_pipelineMode == 'detection') {
+      final detectionModel = _engineConfig.detectionModel;
+      if (!isModelInstalled(detectionModel)) {
+        return _missingModelMessage(detectionModel);
+      }
+      return null;
+    }
+
+    final segmentationModel = _engineConfig.segmentationModel;
+    if (segmentationModel == null || segmentationModel == 'none') {
+      return null;
+    }
+    if (!isModelInstalled(segmentationModel)) {
+      return _missingModelMessage(segmentationModel);
+    }
+    if (!segmentationModel.startsWith('sam3') &&
+        !isModelInstalled(_engineConfig.detectionModel)) {
+      return _missingModelMessage(_engineConfig.detectionModel);
+    }
+    return null;
+  }
+
+  String? validateRequiredModelsForWebDownload({required bool labelAfterDownload}) {
+    if (!_miningTurboEnabled && !clipModelInstalled) {
+      return _missingModelMessage('clip-retrieval');
+    }
+    if (labelAfterDownload) {
+      return validateRequiredModelsForLabeling();
+    }
+    return null;
+  }
   bool get needsMiningContactEmail {
     if (!usesWebSource) {
       return false;
@@ -256,7 +336,7 @@ class AppStateProvider extends ChangeNotifier {
       return 'No labels to export';
     }
     if (!hasSelectedExportFormats) {
-      return 'Select export format(s)';
+      return 'Select formats';
     }
     return _hasExportedLabels ? 'Update labels' : 'Export labels';
   }
@@ -457,6 +537,8 @@ class AppStateProvider extends ChangeNotifier {
     return payload;
   }
 
+  // --- Wikimedia: contact email and turbo mode ---
+
   Future<void> refreshMiningContact() async {
     if (!_backendReady) {
       return;
@@ -504,6 +586,147 @@ class AppStateProvider extends ChangeNotifier {
     }
     _miningTurboEnabled = value;
     notifyListeners();
+  }
+
+  // --- Models tab: install / uninstall AI models ---
+
+  Future<void> refreshModelStatus() async {
+    if (!_backendReady) {
+      return;
+    }
+    try {
+      final response = await _webSocketService.listModels();
+      if (response['type'] != 'models_status') {
+        return;
+      }
+      _modelsCheckpointsDir = response['checkpoints_dir'] as String?;
+      _modelsInstalledCount = response['installed_count'] as int? ?? 0;
+      _modelsTotalSizeBytes = response['total_size_bytes'] as int? ?? 0;
+      final models = response['models'] as List<dynamic>? ?? const [];
+      for (final item in models) {
+        final parsed = ModelInstallStatus.fromJson(
+          item as Map<String, dynamic>,
+        );
+        if (parsed.id.isEmpty) {
+          continue;
+        }
+        final previous = _modelInstallStatus[parsed.id];
+        _modelInstallStatus[parsed.id] = parsed.copyWith(
+          downloading: previous?.downloading ?? false,
+          progress: previous?.downloading == true ? previous?.progress : null,
+          downloadMessage:
+              previous?.downloading == true ? previous?.downloadMessage : null,
+        );
+      }
+    } catch (error) {
+      debugPrint('Could not load model status: $error');
+    }
+    notifyListeners();
+  }
+
+  Future<String?> installModel(String modelId) async {
+    if (!_backendReady) {
+      return 'Backend is not ready';
+    }
+    if (_modelDownloadsInFlight.contains(modelId)) {
+      return null;
+    }
+
+    _modelDownloadsInFlight.add(modelId);
+    _setModelDownloadState(
+      modelId,
+      downloading: true,
+      progress: 0,
+      downloadMessage: 'Starting download...',
+    );
+    notifyListeners();
+
+    try {
+      await for (final event in _webSocketService.downloadModel(modelId)) {
+        final type = event['type'] as String?;
+        if (type == 'model_download_progress') {
+          _setModelDownloadState(
+            modelId,
+            downloading: true,
+            progress: (event['percent'] as num?)?.toDouble(),
+            downloadMessage: event['message'] as String?,
+          );
+          notifyListeners();
+        } else if (type == 'error') {
+          return event['message'] as String? ?? 'Download failed';
+        } else if (type == 'model_download_complete') {
+          break;
+        }
+      }
+      _setModelDownloadState(
+        modelId,
+        downloading: false,
+        clearProgress: true,
+        clearDownloadMessage: true,
+      );
+      notifyListeners();
+      await refreshModelStatus();
+      return null;
+    } catch (error) {
+      return 'Download failed: $error';
+    } finally {
+      _modelDownloadsInFlight.remove(modelId);
+      final current = _modelInstallStatus[modelId];
+      if (current != null && current.downloading) {
+        _modelInstallStatus[modelId] = current.copyWith(
+          downloading: false,
+          clearProgress: true,
+          clearDownloadMessage: true,
+        );
+        notifyListeners();
+      }
+    }
+  }
+
+  void _setModelDownloadState(
+    String modelId, {
+    required bool downloading,
+    double? progress,
+    String? downloadMessage,
+    bool clearProgress = false,
+    bool clearDownloadMessage = false,
+  }) {
+    final existing = _modelInstallStatus[modelId];
+    _modelInstallStatus[modelId] = (existing ??
+            ModelInstallStatus(
+              id: modelId,
+              category: '',
+              label: modelId,
+              description: '',
+              installed: false,
+            ))
+        .copyWith(
+      downloading: downloading,
+      progress: progress,
+      downloadMessage: downloadMessage,
+      clearProgress: clearProgress,
+      clearDownloadMessage: clearDownloadMessage,
+    );
+  }
+
+  Future<String?> uninstallModel(String modelId) async {
+    if (!_backendReady) {
+      return 'Backend is not ready';
+    }
+    if (_isRunningAgent) {
+      return 'Stop labeling or downloading before uninstalling models';
+    }
+
+    try {
+      final response = await _webSocketService.uninstallModel(modelId);
+      if (response['type'] == 'error') {
+        return response['message'] as String? ?? 'Uninstall failed';
+      }
+      await refreshModelStatus();
+      return null;
+    } catch (error) {
+      return 'Uninstall failed: $error';
+    }
   }
 
   Future<void> refreshRetrievalSources() async {
@@ -607,6 +830,8 @@ class AppStateProvider extends ChangeNotifier {
     merged.addAll(byId.values);
     return merged;
   }
+
+  // --- Projects: list, open, create, delete ---
 
   Future<void> refreshProjects({bool background = false}) async {
     if (!_backendReady) {
@@ -772,26 +997,53 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
+  // --- Bootstrap: Python runtime, health check, WebSocket ---
+
   Future<void> bootstrap() async {
     if (_backendReady) {
       return;
     }
 
     _initializing = true;
-    _statusMessage = 'Starting Python backend...';
+    _bootstrapProgress = null;
+    _statusMessage = 'Starting AUTOLABEL...';
     notifyListeners();
 
     try {
+      final installRoot = ProjectPaths.projectRoot();
+      if (ProjectPaths.isThinReleaseInstall(installRoot)) {
+        _statusMessage = 'Setting up AUTOLABEL...';
+        notifyListeners();
+        final installed = await _runtimeBootstrap.ensureRuntime(
+          onProgress: ({required message, progress}) {
+            _statusMessage = message;
+            _bootstrapProgress = progress;
+            notifyListeners();
+          },
+        );
+        _engineConfig = _engineConfig.copyWith(device: installed.device);
+      }
+
+      _statusMessage = 'Almost ready...';
+      _bootstrapProgress = null;
+      notifyListeners();
+
       await _startBackend(reconnect: false);
-      _statusMessage = 'Loading projects...';
+      _statusMessage = 'Loading your workspace...';
       _backendReady = true;
       _initializing = false;
+      _bootstrapProgress = null;
       notifyListeners();
       await refreshProjects();
       unawaited(_syncEngineConfig());
+      unawaited(refreshModelStatus());
     } catch (error) {
-      _statusMessage = 'Backend startup failed: $error';
+      final installRoot = ProjectPaths.projectRoot();
+      final logHint = ProjectPaths.userFacingLogHint(installRoot);
+      _statusMessage =
+          'Could not start AUTOLABEL: $error\nSee log: $logHint';
       _initializing = false;
+      _bootstrapProgress = null;
       notifyListeners();
     }
   }
@@ -810,18 +1062,18 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     _backendReady = false;
-    _statusMessage = 'Backend crashed; restarting...';
+    _statusMessage = 'Reconnecting...';
     notifyListeners();
 
     try {
       await _processManager.stop();
       await _startBackend(reconnect: true);
       _backendReady = true;
-      _statusMessage = 'Backend restarted';
+      _statusMessage = 'Back online';
       notifyListeners();
       return true;
     } catch (error) {
-      _statusMessage = 'Could not restart backend: $error';
+      _statusMessage = 'Could not reconnect: $error';
       notifyListeners();
       return false;
     }
@@ -832,8 +1084,8 @@ class AppStateProvider extends ChangeNotifier {
     if (text.contains('Connection refused') ||
         text.contains('rechaz') ||
         text.contains('Backend connection closed')) {
-      return 'Backend connection lost (the Python server stopped). '
-          'Close and reopen the app, or wait for an automatic restart.';
+      return 'Connection lost. Close and reopen AUTOLABEL, '
+          'or wait for an automatic restart.';
     }
     return text;
   }
@@ -858,8 +1110,15 @@ class AppStateProvider extends ChangeNotifier {
       if (_backendReady) {
         unawaited(refreshRetrievalSources());
         unawaited(refreshMiningContact());
+        unawaited(refreshModelStatus());
         unawaited(_syncEngineConfig());
       }
+    }
+    if (workspace == AppWorkspace.editor && _backendReady) {
+      unawaited(refreshModelStatus());
+    }
+    if (workspace == AppWorkspace.models && _backendReady) {
+      unawaited(refreshModelStatus());
     }
     notifyListeners();
   }
@@ -1010,6 +1269,8 @@ class AppStateProvider extends ChangeNotifier {
     // Keep checkboxes off unless the user toggles them explicitly.
     _exportFormats = const [];
   }
+
+  // --- Export: sync labels to disk ---
 
   Future<void> syncExportedLabels() async {
     if (!_backendReady || _syncingExports) {
@@ -1527,6 +1788,8 @@ class AppStateProvider extends ChangeNotifier {
     return payload;
   }
 
+  // --- Create: web agent and folder labeling ---
+
   Future<void> runAgent() async {
     if (_isRunningAgent) {
       return;
@@ -1566,6 +1829,15 @@ class AppStateProvider extends ChangeNotifier {
     if (needsMiningContactEmail && !_miningContactConfigured) {
       _statusMessage =
           'Enter your contact email for Wikimedia Commons before downloading';
+      notifyListeners();
+      return;
+    }
+
+    final modelError = validateRequiredModelsForWebDownload(
+      labelAfterDownload: _labelImagesEnabled,
+    );
+    if (modelError != null) {
+      _statusMessage = modelError;
       notifyListeners();
       return;
     }
@@ -1697,6 +1969,13 @@ class AppStateProvider extends ChangeNotifier {
       return;
     }
 
+    final modelError = validateRequiredModelsForLabeling();
+    if (modelError != null) {
+      _statusMessage = modelError;
+      notifyListeners();
+      return;
+    }
+
     _isRunningAgent = true;
     _progress = const AgentProgress(
       phase: AgentPhase.labeling,
@@ -1758,6 +2037,8 @@ class AppStateProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  // --- Editor: navigation, annotations, SAM, brush, undo ---
 
   Future<void> navigateEditor(int delta) async {
     _navigationDirection = delta >= 0 ? 1 : -1;

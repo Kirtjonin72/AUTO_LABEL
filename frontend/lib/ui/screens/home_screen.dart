@@ -1,9 +1,13 @@
+/// Main screen: navigation rail + active workspace.
+///
+/// Each [AppWorkspace] tab renders a different workspace (Projects, Create, …).
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/workspaces/controls_workspace.dart';
 import 'package:autolabel/ui/workspaces/create_dataset_workspace.dart';
 import 'package:autolabel/ui/workspaces/editor_workspace.dart';
 import 'package:autolabel/ui/workspaces/legal_workspace.dart';
+import 'package:autolabel/ui/workspaces/models_workspace.dart';
 import 'package:autolabel/ui/workspaces/projects_workspace.dart';
 import 'package:autolabel/ui/workspaces/tools_workspace.dart';
 import 'package:flutter/material.dart';
@@ -32,18 +36,42 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       body: state.initializing
           ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  if (state.statusMessage != null) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      state.statusMessage!,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(),
+                      if (state.statusMessage != null) ...[
+                        const SizedBox(height: 20),
+                        Text(
+                          state.statusMessage!,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                      if (state.bootstrapProgress != null) ...[
+                        const SizedBox(height: 16),
+                        LinearProgressIndicator(
+                          value: state.bootstrapProgress,
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      Text(
+                        'First-time setup may take a few minutes. Please keep the app open.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.65),
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             )
           : Row(
@@ -70,6 +98,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       label: Text('Editor'),
                     ),
                     NavigationRailDestination(
+                      icon: Icon(Icons.memory_outlined),
+                      label: Text('Models'),
+                    ),
+                    NavigationRailDestination(
                       icon: Icon(Icons.build),
                       label: Text('Tools'),
                     ),
@@ -89,6 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     AppWorkspace.projects => const ProjectsWorkspace(),
                     AppWorkspace.createDataset => const CreateDatasetWorkspace(),
                     AppWorkspace.editor => const EditorWorkspace(),
+                    AppWorkspace.models => const ModelsWorkspace(),
                     AppWorkspace.tools => const ToolsWorkspace(),
                     AppWorkspace.controls => const ControlsWorkspace(),
                     AppWorkspace.legal => const LegalWorkspace(),

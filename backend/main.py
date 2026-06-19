@@ -1,3 +1,8 @@
+"""Local Python server entry point (FastAPI + Uvicorn).
+
+Sets up logging and crash handling, then serves the app on HOST:PORT (8765 by default).
+Flutter spawns this process via BackendProcessManager.
+"""
 from __future__ import annotations
 
 import faulthandler
@@ -7,14 +12,16 @@ from pathlib import Path
 
 import uvicorn
 
-ROOT = Path(__file__).resolve().parents[1]
+from backend.runtime_paths import install_root, is_dev_install, logs_dir
+
+ROOT = install_root()
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.config import HOST, PORT
 from backend.server.app import create_app
 
-LOG_DIR = ROOT / "backend" / "logs"
+LOG_DIR = logs_dir(ROOT)
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CRASH_LOG = LOG_DIR / "crash.log"
 
@@ -30,13 +37,22 @@ app = create_app()
 
 
 def main() -> None:
-    uvicorn.run(
-        "backend.main:app",
-        host=HOST,
-        port=PORT,
-        reload=False,
-        log_level="info",
-    )
+    if is_dev_install(ROOT):
+        uvicorn.run(
+            "backend.main:app",
+            host=HOST,
+            port=PORT,
+            reload=False,
+            log_level="info",
+        )
+    else:
+        uvicorn.run(
+            app,
+            host=HOST,
+            port=PORT,
+            reload=False,
+            log_level="info",
+        )
 
 
 if __name__ == "__main__":

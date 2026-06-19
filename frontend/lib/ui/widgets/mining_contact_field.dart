@@ -170,12 +170,9 @@ class _MiningContactFieldState extends State<MiningContactField> {
             hintText: 'you@example.com',
 
             helperText:
-
-                'Required for Wikimedia Commons. Sent in the HTTP User-Agent '
-
-                'so Wikimedia can contact you about automated access. Limits '
-
-                'apply to your internet connection, not a shared API key.',
+                'Needed for web image downloads. Wikimedia may contact you '
+                'at this address. Download limits depend on your internet '
+                'connection, not the app.',
 
             helperMaxLines: 4,
 

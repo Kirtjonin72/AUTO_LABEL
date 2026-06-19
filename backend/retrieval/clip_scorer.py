@@ -17,6 +17,8 @@ from backend.config import (
     RETRIEVAL_CLIP_MODEL,
     RETRIEVAL_CLIP_THRESHOLD,
 )
+from backend.ai.model_catalog import CLIP_MODEL_ID, assert_model_installed
+from backend.ai.model_errors import ModelNotInstalledError
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +183,8 @@ class ClipScorer:
                         results.append((path, value))
                         self._scored += 1
             return results
+        except ModelNotInstalledError:
+            raise
         except Exception as exc:
             logger.warning("CLIP batch scoring failed: %s", exc)
             return []
@@ -191,6 +195,7 @@ class ClipScorer:
         with self._load_lock:
             if self._model is not None and self._processor is not None:
                 return
+            assert_model_installed(CLIP_MODEL_ID)
             from transformers import CLIPModel, CLIPProcessor
 
             logger.info(
@@ -199,8 +204,14 @@ class ClipScorer:
                 self._device,
                 self._batch_size,
             )
-            self._processor = CLIPProcessor.from_pretrained(self._model_id)
-            self._model = CLIPModel.from_pretrained(self._model_id)
+            self._processor = CLIPProcessor.from_pretrained(
+                self._model_id,
+                local_files_only=True,
+            )
+            self._model = CLIPModel.from_pretrained(
+                self._model_id,
+                local_files_only=True,
+            )
             self._model.to(self._device)
             if self._device == "cuda":
                 self._model = self._model.half()

@@ -1,29 +1,11 @@
 import 'package:autolabel/core/editor_theme.dart';
-import 'package:autolabel/providers/app_state_provider.dart';
-import 'package:autolabel/ui/widgets/controls_help_text.dart';
-import 'package:autolabel/ui/widgets/info_callout.dart';
-import 'package:autolabel/ui/widgets/label_with_info_row.dart';
 import 'package:flutter/material.dart';
 
 class ControlsReference extends StatelessWidget {
-  const ControlsReference.full({super.key}) : compact = false, state = null;
-
-  const ControlsReference.compact({super.key, required AppStateProvider state})
-      : compact = true,
-        state = state;
-
-  final AppStateProvider? state;
-  final bool compact;
+  const ControlsReference({super.key});
 
   @override
   Widget build(BuildContext context) {
-    if (compact) {
-      return InfoCallout(
-        text: createDatasetControlsHelpText(state!),
-        showIcon: false,
-      );
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -106,34 +88,6 @@ class ControlsReference extends StatelessWidget {
             color: EditorTheme.muted,
             height: 1.45,
           );
-}
-
-class ControlsSectionHeader extends StatelessWidget {
-  const ControlsSectionHeader({
-    super.key,
-    required this.enabled,
-    required this.infoExpanded,
-    required this.onInfoPressed,
-    this.trailing,
-  });
-
-  final bool enabled;
-  final bool infoExpanded;
-  final VoidCallback onInfoPressed;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return LabelWithInfoRow(
-      label: 'Controls',
-      labelStyle: EditorTheme.sectionHeaderStyle(context),
-      enabled: enabled,
-      infoExpanded: infoExpanded,
-      onInfoPressed: onInfoPressed,
-      rowHeight: 36,
-      trailing: trailing,
-    );
-  }
 }
 
 class _SectionCard extends StatelessWidget {

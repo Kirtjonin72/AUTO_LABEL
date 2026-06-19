@@ -155,19 +155,3 @@ def segment_from_points(
     best_idx = int(np.argmax(scores_np))
     best = masks[best_idx] if masks.ndim == 3 else masks
     return _to_uint8_mask(_tensor_to_numpy(best))
-
-
-def semantic_map_from_text_prompts(
-    handle: Sam3ModelHandle,
-    image_rgb: np.ndarray,
-    prompts: list[str],
-    category_ids: list[int],
-) -> np.ndarray:
-    height, width = image_rgb.shape[:2]
-    semantic_map = np.zeros((height, width), dtype=np.int32)
-    state = prepare_image_state(handle, image_rgb)
-    for prompt, category_id in zip(prompts, category_ids):
-        segments, state = segment_from_text_on_state(handle, prompt, state)
-        for segment in segments:
-            semantic_map[segment.mask > 0] = category_id
-    return semantic_map

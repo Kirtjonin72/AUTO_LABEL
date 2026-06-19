@@ -1236,9 +1236,9 @@ class _EditorBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final toast = state.statusMessage?.trim();
     final showToast = toast != null && toast.isNotEmpty;
-    final hint = state.editorAnnotationMode == EditorAnnotationMode.bbox
-        ? '[1-9] class · [←/A] [→/D] · [E] box/eraser · Ctrl+Z undo · [M] clear · [Del] [Enter] delete · Detection: drag boxes'
-        : '[1-9] class · [←/A] [→/D] · [E] SAM/brush/eraser · Ctrl+Z undo · [M] clear · [Del] [Enter] delete · brush/eraser auto-save · wheel zoom · right-drag pan';
+    if (!showToast) {
+      return const SizedBox.shrink();
+    }
 
     return Container(
       height: EditorTheme.bottomBarHeight,
@@ -1249,13 +1249,13 @@ class _EditorBottomBar extends StatelessWidget {
       ),
       child: Center(
         child: Text(
-          showToast ? toast : hint,
+          toast,
           textAlign: TextAlign.center,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: showToast ? EditorTheme.accentHover : EditorTheme.muted,
-                fontWeight: showToast ? FontWeight.w600 : FontWeight.normal,
+                color: EditorTheme.accentHover,
+                fontWeight: FontWeight.w600,
               ),
         ),
       ),

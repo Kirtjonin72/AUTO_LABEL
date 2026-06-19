@@ -21,12 +21,14 @@ class EngineConfig {
   EngineConfig copyWith({
     String? detectionModel,
     String? segmentationModel,
+    String? device,
+    String? dtype,
   }) {
     return EngineConfig(
       detectionModel: detectionModel ?? this.detectionModel,
       segmentationModel: segmentationModel ?? this.segmentationModel,
-      device: device,
-      dtype: dtype,
+      device: device ?? this.device,
+      dtype: dtype ?? this.dtype,
     );
   }
 }
