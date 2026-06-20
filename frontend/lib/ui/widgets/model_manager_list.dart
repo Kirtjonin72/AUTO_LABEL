@@ -22,10 +22,10 @@ class _ModelManagerListState extends State<ModelManagerList> {
 
   static const _categoryOrder = ['sam2', 'sam3', 'florence', 'clip'];
   static const _categoryLabels = {
-    'sam2': 'Segmentation (SAM 2)',
-    'sam3': 'Segmentation (SAM 3)',
-    'florence': 'Detection (Florence-2)',
-    'clip': 'Web download',
+    'sam2': 'SAM 2',
+    'sam3': 'SAM 3',
+    'florence': 'Florence-2',
+    'clip': 'CLIP',
   };
 
   Map<String, List<ModelInstallStatus>> _groupedEntries(
@@ -53,7 +53,8 @@ class _ModelManagerListState extends State<ModelManagerList> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Uninstall ${entry.label}?'),
+        backgroundColor: EditorTheme.panelElev,
+        title: Text('Remove ${entry.label}?'),
         content: Text(
           entry.sizeBytes != null
               ? 'This will free about ${formatModelBytes(entry.sizeBytes!)} '
@@ -65,9 +66,12 @@ class _ModelManagerListState extends State<ModelManagerList> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Uninstall'),
+            child: Text(
+              'Remove',
+              style: TextStyle(color: EditorTheme.danger),
+            ),
           ),
         ],
       ),
@@ -97,48 +101,187 @@ class _ModelManagerListState extends State<ModelManagerList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_errorMessage != null) ...[
-          Text(
-            _errorMessage!,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              _errorMessage!,
+              style: EditorTheme.uiText(
+                color: EditorTheme.danger,
+                fontSize: 12,
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
         ],
         if (entries.isEmpty)
           Text(
             'Loading model status...',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: EditorTheme.muted,
-                ),
+            style: EditorTheme.uiText(color: EditorTheme.muted, fontSize: 13),
           )
         else
-          for (final category in _categoryOrder)
-            if (grouped.containsKey(category)) ...[
-              Text(
-                _categoryLabels[category] ?? category,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: EditorTheme.muted,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-              const SizedBox(height: 6),
-              for (final entry in grouped[category]!)
-                _ModelManagerRow(
-                  entry: entry,
-                  enabled: widget.enabled,
-                  onInstall: () => _install(entry.id),
-                  onUninstall: () => _uninstall(entry),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final sections = <Widget>[];
+              var sectionIndex = 0;
+              for (final category in _categoryOrder) {
+                final categoryEntries = grouped[category];
+                if (categoryEntries == null) {
+                  continue;
+                }
+                if (sectionIndex > 0) {
+                  sections.add(
+                    const Divider(height: 1, color: EditorTheme.border),
+                  );
+                }
+                sections.add(
+                  _CategorySection(
+                    title: _categoryLabels[category] ?? category,
+                    note: _categoryNote(category),
+                    entries: categoryEntries,
+                    maxWidth: constraints.maxWidth,
+                    enabled: widget.enabled,
+                    onInstall: _install,
+                    onUninstall: _uninstall,
+                  ),
+                );
+                sectionIndex++;
+              }
+
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  color: EditorTheme.panelElev,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: EditorTheme.border),
                 ),
-              const SizedBox(height: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: sections,
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  String? _categoryNote(String category) {
+    if (category == 'sam3') {
+      return 'Local only';
+    }
+    return null;
+  }
+}
+
+/// Column count that avoids orphan gaps (e.g. 4 models → 4 or 2+2, not 3+1).
+int _columnCount(int itemCount, double maxWidth) {
+  if (itemCount <= 1) {
+    return 1;
+  }
+  if (maxWidth >= 560 && itemCount <= 4) {
+    return itemCount;
+  }
+  if (itemCount.isEven) {
+    return 2;
+  }
+  if (itemCount == 3) {
+    return 3;
+  }
+  return 2;
+}
+
+class _CategorySection extends StatelessWidget {
+  const _CategorySection({
+    required this.title,
+    this.note,
+    required this.entries,
+    required this.maxWidth,
+    required this.enabled,
+    required this.onInstall,
+    required this.onUninstall,
+  });
+
+  final String title;
+  final String? note;
+  final List<ModelInstallStatus> entries;
+  final double maxWidth;
+  final bool enabled;
+  final Future<void> Function(String modelId) onInstall;
+  final Future<void> Function(ModelInstallStatus entry) onUninstall;
+
+  @override
+  Widget build(BuildContext context) {
+    final columns = _columnCount(entries.length, maxWidth);
+    const gap = 12.0;
+    final rows = <Widget>[];
+
+    for (var i = 0; i < entries.length; i += columns) {
+      final rowEntries = entries.sublist(
+        i,
+        i + columns > entries.length ? entries.length : i + columns,
+      );
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: i == 0 ? 12 : 0,
+            bottom: gap,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var j = 0; j < rowEntries.length; j++) ...[
+                if (j > 0) SizedBox(width: gap),
+                Expanded(
+                  child: _ModelTile(
+                    entry: rowEntries[j],
+                    enabled: enabled,
+                    onInstall: () => onInstall(rowEntries[j].id),
+                    onUninstall: () => onUninstall(rowEntries[j]),
+                  ),
+                ),
+              ],
             ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+          child: Row(
+            children: [
+              Text(
+                title,
+                style: EditorTheme.uiText(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: EditorTheme.muted,
+                ),
+              ),
+              if (note != null) ...[
+                Text(
+                  '  ·  $note',
+                  style: EditorTheme.uiText(
+                    fontSize: 13,
+                    color: EditorTheme.muted.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        ...rows,
+        const SizedBox(height: 8),
       ],
     );
   }
 }
 
-class _ModelManagerRow extends StatelessWidget {
-  const _ModelManagerRow({
+class _ModelTile extends StatelessWidget {
+  const _ModelTile({
     required this.entry,
     required this.enabled,
     required this.onInstall,
@@ -152,158 +295,163 @@ class _ModelManagerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showInstall = !entry.installed && !entry.downloading;
-    final showUninstall = entry.installed && !entry.downloading;
+    final showInstall =
+        !entry.installed && !entry.downloading && entry.category != 'sam3';
+    final showRemove = entry.installed && !entry.downloading;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border.all(color: EditorTheme.border),
-          borderRadius: BorderRadius.circular(8),
-          color: EditorTheme.panelElev,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          entry.label,
-                          style: EditorTheme.uiText(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: EditorTheme.panelBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: EditorTheme.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.label,
+                        style: EditorTheme.uiText(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
                         ),
-                        if (entry.description.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            entry.description,
-                            style: EditorTheme.uiText(
-                              color: EditorTheme.muted,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                        if (entry.installed && entry.sizeBytes != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            formatModelBytes(entry.sizeBytes!),
-                            style: EditorTheme.uiText(
-                              color: EditorTheme.muted,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _metaLine(entry),
+                        style: EditorTheme.uiText(
+                          color: EditorTheme.muted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  _StatusBadge(entry: entry),
-                  if (showInstall) ...[
-                    const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      onPressed: enabled ? onInstall : null,
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
+                ),
+                if (showInstall)
+                  TextButton(
+                    onPressed: enabled ? onInstall : null,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
                       ),
-                      child: const Text('Install'),
                     ),
-                  ],
-                  if (showUninstall) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: enabled ? onUninstall : null,
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
+                    child: Text(
+                      'Install',
+                      style: EditorTheme.uiText(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
                       ),
-                      child: const Text('Uninstall'),
                     ),
-                  ],
-                ],
-              ),
-              if (entry.downloading) ...[
-                const SizedBox(height: 8),
-                if (entry.progress != null)
-                  LinearProgressIndicator(
-                    value: (entry.progress!.clamp(0, 100)) / 100,
-                    minHeight: 4,
-                    borderRadius: BorderRadius.circular(2),
                   )
-                else
-                  const LinearProgressIndicator(minHeight: 4),
-                if (entry.downloadMessage != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    entry.downloadMessage!,
-                    style: EditorTheme.uiText(
-                      color: EditorTheme.muted,
-                      fontSize: 11,
+                else if (showRemove)
+                  IconButton(
+                    onPressed: enabled ? onUninstall : null,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
                     ),
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: enabled ? EditorTheme.muted : EditorTheme.border,
+                    ),
+                    tooltip: 'Remove',
                   ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            _StatusLine(entry: entry),
+            if (entry.downloading) ...[
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                value: entry.progress != null && entry.progress! > 0
+                    ? (entry.progress!.clamp(0, 100)) / 100
+                    : null,
+                minHeight: 3,
+                backgroundColor: EditorTheme.border,
+                color: EditorTheme.muted,
+              ),
+              if (entry.downloadMessage != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  entry.downloadMessage!,
+                  style: EditorTheme.uiText(
+                    color: EditorTheme.muted,
+                    fontSize: 10,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ],
-          ),
+          ],
         ),
       ),
     );
   }
+
+  String _metaLine(ModelInstallStatus entry) {
+    if (entry.installed && entry.sizeBytes != null) {
+      return formatModelBytes(entry.sizeBytes!);
+    }
+    if (entry.downloading) {
+      return 'Downloading';
+    }
+    return 'Not on disk';
+  }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.entry});
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.entry});
 
   final ModelInstallStatus entry;
 
   @override
   Widget build(BuildContext context) {
-    late final Color color;
+    late final Color dot;
     late final String label;
 
     if (entry.downloading) {
-      color = EditorTheme.accent;
-      label = entry.progress != null
-          ? 'Downloading ${entry.progress!.round()}%'
-          : 'Downloading...';
+      dot = EditorTheme.muted;
+      label = entry.progress != null && entry.progress! > 0
+          ? '${entry.progress!.round()}%'
+          : 'In progress';
     } else if (entry.installed) {
-      color = EditorTheme.success;
+      dot = EditorTheme.success;
       label = 'Installed';
     } else {
-      color = EditorTheme.muted;
+      dot = EditorTheme.border;
       label = 'Not installed';
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
-      ),
-      child: Text(
-        label,
-        style: EditorTheme.uiText(
-          color: color,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
         ),
-      ),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          style: EditorTheme.uiText(
+            color: EditorTheme.muted,
+            fontSize: 13,
+          ),
+        ),
+      ],
     );
   }
 }

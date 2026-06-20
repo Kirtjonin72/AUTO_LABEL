@@ -88,3 +88,11 @@ def checkpoints_dir(root: Path | None = None) -> Path:
     if is_dev_install(root):
         return root / "checkpoints"
     return app_support_dir(root) / "checkpoints"
+
+
+def hf_cache_dir(root: Path | None = None) -> Path:
+    """Hugging Face hub cache (Florence, CLIP). Release installs use AppData, not ~/.cache."""
+    root = root or install_root()
+    if is_dev_install(root):
+        return Path.home() / ".cache" / "huggingface"
+    return app_support_dir(root) / "hf_cache"

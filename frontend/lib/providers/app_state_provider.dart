@@ -46,6 +46,7 @@ class AppStateProvider extends ChangeNotifier {
   static const _prefetchAhead = 10;
   static const _prefetchBehind = 2;
   static const _prefetchBatchSize = 8;
+  static const _editorToastDuration = Duration(milliseconds: 3500);
 
   final BackendProcessManager _processManager;
   final BackendWebSocketService _webSocketService;
@@ -56,6 +57,8 @@ class AppStateProvider extends ChangeNotifier {
   bool _isRunningAgent = false;
   bool _agentStopPending = false;
   String? _statusMessage;
+  String? _editorToastMessage;
+  Timer? _editorToastTimer;
   double? _bootstrapProgress;
   AgentProgress _progress = const AgentProgress(
     phase: AgentPhase.idle,
@@ -90,6 +93,7 @@ class AppStateProvider extends ChangeNotifier {
   final Map<String, ModelInstallStatus> _modelInstallStatus = {};
   final Set<String> _modelDownloadsInFlight = {};
   String? _modelsCheckpointsDir;
+  String? _modelsHfCacheDir;
   int _modelsInstalledCount = 0;
   int _modelsTotalSizeBytes = 0;
 
@@ -154,6 +158,7 @@ class AppStateProvider extends ChangeNotifier {
       _isRunningAgent && _progress.phase == AgentPhase.labeling;
   bool get agentStopPending => _agentStopPending;
   String? get statusMessage => _statusMessage;
+  String? get editorToastMessage => _editorToastMessage;
   double? get bootstrapProgress => _bootstrapProgress;
   AgentProgress get progress => _progress;
   EngineConfig get engineConfig => _engineConfig;
@@ -222,6 +227,7 @@ class AppStateProvider extends ChangeNotifier {
   bool get needsClipInstallHint =>
       usesWebSource && !_miningTurboEnabled && !clipModelInstalled;
   String? get modelsCheckpointsDir => _modelsCheckpointsDir;
+  String? get modelsHfCacheDir => _modelsHfCacheDir;
   int get modelsInstalledCount => _modelsInstalledCount;
   int get modelsTotalSizeBytes => _modelsTotalSizeBytes;
   bool get canManageModels => _backendReady && !_isRunningAgent;
@@ -600,6 +606,7 @@ class AppStateProvider extends ChangeNotifier {
         return;
       }
       _modelsCheckpointsDir = response['checkpoints_dir'] as String?;
+      _modelsHfCacheDir = response['hf_cache_dir'] as String?;
       _modelsInstalledCount = response['installed_count'] as int? ?? 0;
       _modelsTotalSizeBytes = response['total_size_bytes'] as int? ?? 0;
       final models = response['models'] as List<dynamic>? ?? const [];
@@ -611,11 +618,13 @@ class AppStateProvider extends ChangeNotifier {
           continue;
         }
         final previous = _modelInstallStatus[parsed.id];
+        final inFlight = _modelDownloadsInFlight.contains(parsed.id);
+        final downloading =
+            inFlight || (previous?.downloading ?? false);
         _modelInstallStatus[parsed.id] = parsed.copyWith(
-          downloading: previous?.downloading ?? false,
-          progress: previous?.downloading == true ? previous?.progress : null,
-          downloadMessage:
-              previous?.downloading == true ? previous?.downloadMessage : null,
+          downloading: downloading,
+          progress: downloading ? previous?.progress : null,
+          downloadMessage: downloading ? previous?.downloadMessage : null,
         );
       }
     } catch (error) {
@@ -636,7 +645,6 @@ class AppStateProvider extends ChangeNotifier {
     _setModelDownloadState(
       modelId,
       downloading: true,
-      progress: 0,
       downloadMessage: 'Starting download...',
     );
     notifyListeners();
@@ -1095,6 +1103,12 @@ class AppStateProvider extends ChangeNotifier {
     await _processManager.stop();
     _backendReady = false;
     notifyListeners();
+  }
+
+  void shutdownSync() {
+    _webSocketService.disconnect();
+    _processManager.stopSync();
+    _backendReady = false;
   }
 
   void setWorkspace(AppWorkspace workspace) {
@@ -1828,7 +1842,7 @@ class AppStateProvider extends ChangeNotifier {
 
     if (needsMiningContactEmail && !_miningContactConfigured) {
       _statusMessage =
-          'Enter your contact email for Wikimedia Commons before downloading';
+          'Save your contact email before downloading from the web';
       notifyListeners();
       return;
     }
@@ -2185,6 +2199,7 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final targetFileName = image.fileName;
+    _flashEditorToast('Saving…');
     _pushUndoSnapshot();
     final category = activeCategory;
     try {
@@ -2201,18 +2216,24 @@ class AppStateProvider extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      if (!_isStillOnImage(targetFileName)) {
-        _undoStack.removeLast();
-        return;
-      }
 
       final created = LabelAnnotation.fromJson(
         response['annotation'] as Map<String, dynamic>,
       );
-      _currentAnnotations = [..._currentAnnotations, created];
-      _annotationsFileName = targetFileName;
-      _adjustAnnotationCount(1);
-      _syncCurrentAnnotationsToCache();
+      if (_isStillOnImage(targetFileName)) {
+        _currentAnnotations = [..._currentAnnotations, created];
+        _annotationsFileName = targetFileName;
+        _adjustAnnotationCount(1);
+        _syncCurrentAnnotationsToCache();
+      } else {
+        _undoStack.removeLast();
+        final cached = _annotationCache[targetFileName] ?? const [];
+        _cacheAnnotationsForFile(
+          targetFileName,
+          [...cached, created],
+        );
+        _updateLabeledFlagForFile(targetFileName, true);
+      }
       _flashEditorToast('Label saved');
       notifyListeners();
     } catch (error) {
@@ -2241,6 +2262,7 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final targetFileName = image.fileName;
+    _flashEditorToast('Saving…');
     _pushUndoSnapshot();
     _pendingSamPoint = point;
     _samProcessing = true;
@@ -2257,10 +2279,6 @@ class AppStateProvider extends ChangeNotifier {
         categoryId: category.id,
         engineConfig: _editorEngineConfigJson,
       );
-      if (!_isStillOnImage(targetFileName)) {
-        _undoStack.removeLast();
-        return;
-      }
       if (response['type'] == 'error') {
         _undoStack.removeLast();
         _flashEditorToast(response['message'] as String? ?? 'SAM failed');
@@ -2271,12 +2289,16 @@ class AppStateProvider extends ChangeNotifier {
       final created = (response['annotations'] as List<dynamic>)
           .map((item) => LabelAnnotation.fromJson(item as Map<String, dynamic>))
           .toList();
-      _replaceCategoryAnnotations(
-        created,
-        category.id,
-        fileName: targetFileName,
-      );
-      _syncCurrentAnnotationsToCache();
+      if (_isStillOnImage(targetFileName)) {
+        _replaceCategoryAnnotations(
+          created,
+          category.id,
+          fileName: targetFileName,
+        );
+        _syncCurrentAnnotationsToCache();
+      } else {
+        _undoStack.removeLast();
+      }
       final warning = response['warning'] as String?;
       if (warning != null && warning.isNotEmpty) {
         _flashEditorToast(warning);
@@ -2375,6 +2397,7 @@ class AppStateProvider extends ChangeNotifier {
     final fileName = image.fileName;
 
     final category = activeCategory;
+    _flashEditorToast('Saving…');
     _pushUndoSnapshot();
 
     try {
@@ -2395,7 +2418,9 @@ class AppStateProvider extends ChangeNotifier {
         if (_undoStack.isNotEmpty) {
           _undoStack.removeLast();
         }
-        return false;
+        _flashEditorToast('Mask saved');
+        notifyListeners();
+        return true;
       }
       final created = (response['annotations'] as List<dynamic>)
           .map(
@@ -2408,6 +2433,7 @@ class AppStateProvider extends ChangeNotifier {
         fileName: fileName,
       );
       _syncCurrentAnnotationsToCache();
+      _flashEditorToast('Mask saved');
       notifyListeners();
       return true;
     } catch (error) {
@@ -3601,7 +3627,15 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void _flashEditorToast(String message) {
-    _statusMessage = message;
+    _editorToastTimer?.cancel();
+    _editorToastMessage = message;
+    _editorToastTimer = Timer(_editorToastDuration, () {
+      if (_editorToastMessage != message) {
+        return;
+      }
+      _editorToastMessage = null;
+      notifyListeners();
+    });
     notifyListeners();
   }
 
@@ -3619,6 +3653,7 @@ class AppStateProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _editorToastTimer?.cancel();
     brushRadiusLive.dispose();
     _webSocketService.dispose();
     super.dispose();

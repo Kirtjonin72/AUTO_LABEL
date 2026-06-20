@@ -1,7 +1,4 @@
-import 'package:autolabel/core/editor_theme.dart';
-
 import 'package:autolabel/providers/app_state_provider.dart';
-
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -170,11 +167,9 @@ class _MiningContactFieldState extends State<MiningContactField> {
             hintText: 'you@example.com',
 
             helperText:
-                'Needed for web image downloads. Wikimedia may contact you '
-                'at this address. Download limits depend on your internet '
-                'connection, not the app.',
-
-            helperMaxLines: 4,
+                'Required for Wikimedia Commons. They may contact you at this '
+                'address if needed.',
+            helperMaxLines: 3,
 
             errorText: _errorText,
 
@@ -217,26 +212,6 @@ class _MiningContactFieldState extends State<MiningContactField> {
           onSubmitted: widget.enabled && !_saving ? (_) => _save(state) : null,
 
         ),
-
-        if (!state.miningContactConfigured) ...[
-
-          const SizedBox(height: 8),
-
-          Text(
-
-            'Save your email before downloading from the web.',
-
-            style: EditorTheme.uiText(
-
-              color: EditorTheme.eraserAccent,
-
-              fontSize: 13,
-
-            ),
-
-          ),
-
-        ],
 
       ],
 

@@ -276,7 +276,7 @@ async def _stream_model_download(payload: dict[str, Any], websocket: WebSocket) 
         download_model(model_id, on_progress=on_progress)
 
     try:
-        await run_in_ai_thread(_download)
+        await asyncio.to_thread(_download)
         await websocket.send_text(
             json.dumps({"type": "model_download_complete", "model_id": model_id})
         )

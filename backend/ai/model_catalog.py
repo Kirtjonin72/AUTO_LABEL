@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,11 +12,14 @@ from typing import Any
 from backend.ai.loaders.sam2 import is_sam2_checkpoint_installed, sam2_catalog_label
 from backend.ai.loaders.sam3 import is_sam3_checkpoint_installed
 from backend.ai.registry import FLORENCE_MODELS, SAM2_MODELS, SAM3_MODELS, FlorenceSpec
-from backend.config import CHECKPOINTS_DIR, RETRIEVAL_CLIP_MODEL
+from backend.config import CHECKPOINTS_DIR, HF_CACHE_DIR, HF_TOKEN, RETRIEVAL_CLIP_MODEL
 
 logger = logging.getLogger(__name__)
 
 CLIP_MODEL_ID = "clip-retrieval"
+
+# SAM 3.1: detect local checkpoints only; in-app download disabled for now.
+SAM3_DOWNLOAD_ENABLED = False
 
 from backend.ai.model_errors import ModelNotInstalledError
 
@@ -23,6 +27,9 @@ _FLORENCE_LABELS = {
     "florence-2-base": "Florence-2 Base",
     "florence-2-large": "Florence-2 Large",
 }
+
+_HF_WEIGHT_CANDIDATES = ("model.safetensors", "pytorch_model.bin")
+_MIN_HF_WEIGHT_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -98,43 +105,168 @@ def _checkpoint_size(path: Path) -> int | None:
     return None
 
 
-def _is_hf_model_cached(repo_id: str) -> bool:
+def _hf_hub_cache_dir() -> Path:
+    hub = HF_CACHE_DIR / "hub"
+    hub.mkdir(parents=True, exist_ok=True)
+    return hub
+
+
+def _hf_cache_dirs() -> list[Path]:
+    dirs: list[Path] = [_hf_hub_cache_dir()]
+    legacy = Path.home() / ".cache" / "huggingface" / "hub"
+    if legacy.is_dir() and legacy not in dirs:
+        dirs.append(legacy)
+    return dirs
+
+
+def _hf_repo_cache_folder(repo_id: str, cache_dir: Path) -> Path:
+    return cache_dir / f"models--{repo_id.replace('/', '--')}"
+
+
+def _hf_cached_file_path(repo_id: str, filename: str, cache_dir: Path) -> Path | None:
     try:
         from huggingface_hub import try_to_load_from_cache
 
-        return try_to_load_from_cache(repo_id, "config.json") is not None
+        raw = try_to_load_from_cache(
+            repo_id,
+            filename,
+            cache_dir=str(cache_dir),
+        )
+        if raw is None:
+            return None
+        path = Path(raw)
+        if not path.is_file():
+            return None
+        if path.stat().st_size <= 0:
+            return None
+        return path
     except Exception:
-        return False
+        return None
+
+
+def _is_hf_model_cached(repo_id: str) -> bool:
+    for cache_dir in _hf_cache_dirs():
+        if _hf_cached_file_path(repo_id, "config.json", cache_dir) is None:
+            continue
+        for weight_name in _HF_WEIGHT_CANDIDATES:
+            weight = _hf_cached_file_path(repo_id, weight_name, cache_dir)
+            if weight is not None and weight.stat().st_size >= _MIN_HF_WEIGHT_BYTES:
+                return True
+    return False
+
+
+def _remove_partial_hf_repo(repo_id: str, cache_dir: Path) -> None:
+    for root in _hf_cache_dirs():
+        folder = _hf_repo_cache_folder(repo_id, root)
+        if folder.is_dir():
+            shutil.rmtree(folder, ignore_errors=True)
+            logger.info("Removed partial Hugging Face cache for %s at %s", repo_id, folder)
 
 
 def _hf_cache_size_bytes(repo_id: str) -> int | None:
     """Size of one cached snapshot only — avoids scan_cache_dir() on every list."""
     try:
-        from huggingface_hub import try_to_load_from_cache
-
-        cached_path = try_to_load_from_cache(repo_id, "config.json")
-        if cached_path is None:
-            return None
-        snapshot_dir = Path(cached_path).resolve().parent
-        total = sum(
-            file.stat().st_size for file in snapshot_dir.rglob("*") if file.is_file()
-        )
-        return total if total > 0 else None
+        for cache_dir in _hf_cache_dirs():
+            for weight_name in _HF_WEIGHT_CANDIDATES:
+                cached_path = _hf_cached_file_path(repo_id, weight_name, cache_dir)
+                if cached_path is None:
+                    continue
+                snapshot_dir = cached_path.resolve().parent
+                total = sum(
+                    file.stat().st_size
+                    for file in snapshot_dir.rglob("*")
+                    if file.is_file()
+                )
+                if total > 0:
+                    return total
+        return None
     except Exception:
         return None
+
+
+def _download_hf_repo(repo_id: str, on_progress: ProgressCallback | None) -> None:
+    if _is_hf_model_cached(repo_id):
+        _emit(on_progress, "complete", 100.0, "Already installed")
+        return
+
+    from huggingface_hub import snapshot_download
+
+    from backend.ai.hf_hub_windows import force_copy_mode, is_windows_hf_cache_error
+
+    for hub_dir in _hf_cache_dirs():
+        force_copy_mode(hub_dir)
+    cache_dir_path = _hf_hub_cache_dir()
+    _remove_partial_hf_repo(repo_id, cache_dir_path)
+
+    cache_dir = str(cache_dir_path)
+
+    from backend.ai.hf_download_progress import huggingface_download_progress
+
+    def _report_hf_progress(percent: float | None, message: str) -> None:
+        _emit(on_progress, "download", percent, message)
+
+    try:
+        with huggingface_download_progress(
+            _report_hf_progress,
+            repo_id=repo_id,
+            cache_dir=cache_dir_path,
+            token=HF_TOKEN or None,
+        ):
+            snapshot_download(
+                repo_id,
+                cache_dir=cache_dir,
+                token=HF_TOKEN or None,
+            )
+    except OSError as exc:
+        _remove_partial_hf_repo(repo_id, cache_dir_path)
+        if is_windows_hf_cache_error(exc):
+            raise RuntimeError(
+                f"Could not install {repo_id}: Windows blocked writing to the Hugging Face "
+                f"cache. Partial cache was cleared — try Install again. Cache: {cache_dir}"
+            ) from exc
+        raise RuntimeError(
+            f"Could not download {repo_id}. Check your internet connection and "
+            f"try again. Cache folder: {cache_dir}. Details: {exc}"
+        ) from exc
+    except Exception as exc:
+        _remove_partial_hf_repo(repo_id, cache_dir_path)
+        if is_windows_hf_cache_error(exc):
+            raise RuntimeError(
+                f"Could not install {repo_id}: Windows blocked writing to the Hugging Face "
+                f"cache. Partial cache was cleared — try Install again. Cache: {cache_dir}"
+            ) from exc
+        raise RuntimeError(
+            f"Could not download {repo_id}. Check your internet connection and "
+            f"try again. Cache folder: {cache_dir}. Details: {exc}"
+        ) from exc
+
+    if not _is_hf_model_cached(repo_id):
+        _remove_partial_hf_repo(repo_id, cache_dir_path)
+        raise RuntimeError(
+            f"Download finished but {repo_id} is incomplete in {cache_dir}. "
+            "Try Install again."
+        )
+    _emit(on_progress, "complete", 100.0, "Download complete")
 
 
 def _delete_hf_cache(repo_id: str) -> None:
     from huggingface_hub import scan_cache_dir
 
-    cache = scan_cache_dir()
+    cache_dir = str(_hf_hub_cache_dir())
+    cache = scan_cache_dir(cache_dir=cache_dir)
     revision_hashes: list[str] = []
     for repo in cache.repos:
         if repo.repo_id == repo_id:
             revision_hashes.extend(revision.commit_hash for revision in repo.revisions)
 
     if not revision_hashes:
-        raise FileNotFoundError(f"No cached files found for {repo_id}")
+        hub = _hf_hub_cache_dir()
+        _remove_partial_hf_repo(repo_id, hub)
+        legacy = Path.home() / ".cache" / "huggingface" / "hub"
+        if legacy.is_dir():
+            _remove_partial_hf_repo(repo_id, legacy)
+        logger.info("Removed Hugging Face cache for %s", repo_id)
+        return
 
     strategy = cache.delete_revisions(*revision_hashes)
     strategy.execute()
@@ -171,7 +303,7 @@ def _sam3_entry(spec_id: str) -> ModelCatalogEntry:
         id=spec.id,
         category="sam3",
         label="SAM 3.1",
-        description="Segmentation model checkpoint",
+        description="Detected locally (manual install only)",
         installed=installed,
         size_bytes=_checkpoint_size(checkpoint) if installed else None,
     )
@@ -209,7 +341,9 @@ def list_model_entries() -> list[ModelCatalogEntry]:
     for spec_id in SAM2_MODELS:
         entries.append(_sam2_entry(spec_id))
     for spec_id in SAM3_MODELS:
-        entries.append(_sam3_entry(spec_id))
+        entry = _sam3_entry(spec_id)
+        if entry.installed or SAM3_DOWNLOAD_ENABLED:
+            entries.append(entry)
     for spec_id in FLORENCE_MODELS:
         entries.append(_florence_entry(spec_id))
     entries.append(_clip_entry())
@@ -224,6 +358,7 @@ def list_models_status() -> dict[str, Any]:
         "type": "models_status",
         "models": [entry.to_dict() for entry in entries],
         "checkpoints_dir": str(CHECKPOINTS_DIR),
+        "hf_cache_dir": str(HF_CACHE_DIR),
         "installed_count": installed_count,
         "total_size_bytes": total_bytes,
     }
@@ -240,27 +375,14 @@ def _emit(
 
 
 def _download_florence(spec: FlorenceSpec, on_progress: ProgressCallback | None) -> None:
-    if _is_hf_model_cached(spec.hf_model_id):
-        _emit(on_progress, "complete", 100.0, "Already installed")
-        return
-
-    from huggingface_hub import snapshot_download
-
-    _emit(on_progress, "download", None, f"Downloading {spec.hf_model_id}...")
-    snapshot_download(spec.hf_model_id)
-    _emit(on_progress, "complete", 100.0, "Download complete")
+    _download_hf_repo(spec.hf_model_id, on_progress)
 
 
 def _download_clip(on_progress: ProgressCallback | None) -> None:
-    if _is_hf_model_cached(RETRIEVAL_CLIP_MODEL):
-        _emit(on_progress, "complete", 100.0, "Already installed")
-        return
-
-    from huggingface_hub import snapshot_download
-
-    _emit(on_progress, "download", None, f"Downloading {RETRIEVAL_CLIP_MODEL}...")
-    snapshot_download(RETRIEVAL_CLIP_MODEL)
-    _emit(on_progress, "complete", 100.0, "Download complete")
+    repo_id = RETRIEVAL_CLIP_MODEL.strip()
+    if not repo_id:
+        raise RuntimeError("RETRIEVAL_CLIP_MODEL is empty in configuration.")
+    _download_hf_repo(repo_id, on_progress)
 
 
 def download_model(model_id: str, on_progress: ProgressCallback | None = None) -> None:
@@ -273,6 +395,12 @@ def download_model(model_id: str, on_progress: ProgressCallback | None = None) -
         return
 
     if model_id in SAM3_MODELS:
+        if not SAM3_DOWNLOAD_ENABLED:
+            raise ValueError(
+                "SAM 3.1 cannot be downloaded from the app yet. "
+                f"Place {SAM3_MODELS[model_id].checkpoint_file} in {CHECKPOINTS_DIR} "
+                "if you have the checkpoint."
+            )
         download_sam3_checkpoint(SAM3_MODELS[model_id], on_progress=on_progress)
         return
 

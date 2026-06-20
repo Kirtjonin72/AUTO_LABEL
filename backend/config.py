@@ -6,6 +6,7 @@ from pathlib import Path
 
 from backend.runtime_paths import (
     checkpoints_dir,
+    hf_cache_dir,
     install_root,
     is_dev_install,
     user_data_dir,
@@ -43,6 +44,18 @@ try:
     load_dotenv(USER_ENV_PATH, override=True)
 except ImportError:
     pass
+
+HF_CACHE_DIR = hf_cache_dir(PROJECT_ROOT)
+HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+_hub = HF_CACHE_DIR / "hub"
+_hub.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
+os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(_hub))
+if os.name == "nt":
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    from backend.ai.hf_hub_windows import force_copy_mode
+
+    force_copy_mode(_hub)
 
 
 

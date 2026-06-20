@@ -9,6 +9,7 @@ class BackendProcessManager {
   Process? _process;
   String? _projectRoot;
   IOSink? _logSink;
+  bool _managedBackend = false;
 
   Future<bool> isHealthy() async {
     final client = HttpClient();
@@ -94,28 +95,42 @@ class BackendProcessManager {
       _process!.exitCode.then((code) {
         _logSink?.writeln('\n--- AUTOLABEL backend exit code: $code ---');
         _process = null;
+        _managedBackend = false;
       }),
     );
 
+    _managedBackend = true;
     final timeout = release ? const Duration(seconds: 180) : const Duration(seconds: 90);
     await _waitForHealth(timeout: timeout);
   }
 
   Future<void> stop() async {
     final process = _process;
+    final managed = _managedBackend;
     _process = null;
-    if (process == null) {
-      return;
+    _managedBackend = false;
+
+    if (process != null) {
+      if (Platform.isWindows) {
+        await Process.run(
+          'taskkill',
+          ['/PID', '${process.pid}', '/T', '/F'],
+          runInShell: true,
+        );
+      } else {
+        process.kill(ProcessSignal.sigterm);
+      }
     }
 
-    if (Platform.isWindows) {
-      await Process.run(
-        'taskkill',
-        ['/PID', '${process.pid}', '/T', '/F'],
-        runInShell: true,
-      );
-    } else {
-      process.kill(ProcessSignal.sigterm);
+    if (managed) {
+      await _killBackendPortListener();
+      if (Platform.isWindows) {
+        await Process.run(
+          'taskkill',
+          ['/IM', 'autolabel_backend.exe', '/F', '/T'],
+          runInShell: true,
+        );
+      }
     }
 
     await _logSink?.flush();
@@ -123,8 +138,49 @@ class BackendProcessManager {
     _logSink = null;
   }
 
-  Future<void> _freeBackendPortIfNeeded() async {
-    if (!Platform.isWindows || await isHealthy()) {
+  /// Best-effort synchronous stop for app exit on Windows (dispose cannot await).
+  void stopSync() {
+    if (!Platform.isWindows) {
+      return;
+    }
+
+    final process = _process;
+    final managed = _managedBackend;
+    _process = null;
+    _managedBackend = false;
+
+    if (process != null) {
+      Process.runSync(
+        'taskkill',
+        ['/PID', '${process.pid}', '/T', '/F'],
+        runInShell: true,
+      );
+    }
+
+    if (managed) {
+      Process.runSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          "Get-NetTCPConnection -LocalPort ${AppConstants.backendPort} "
+          '-State Listen -ErrorAction SilentlyContinue | '
+          'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
+        ],
+        runInShell: true,
+      );
+      Process.runSync(
+        'taskkill',
+        ['/IM', 'autolabel_backend.exe', '/F', '/T'],
+        runInShell: true,
+      );
+    }
+
+    _logSink = null;
+  }
+
+  Future<void> _killBackendPortListener() async {
+    if (!Platform.isWindows) {
       return;
     }
 
@@ -139,6 +195,14 @@ class BackendProcessManager {
       ],
       runInShell: true,
     );
+  }
+
+  Future<void> _freeBackendPortIfNeeded() async {
+    if (!Platform.isWindows || await isHealthy()) {
+      return;
+    }
+
+    await _killBackendPortListener();
     await Future<void>.delayed(const Duration(milliseconds: 150));
   }
 

@@ -21,20 +21,26 @@ class RetrievalSourceSelector extends StatelessWidget {
     final warning = state.retrievalSourcesMessage;
 
     if (sources.isEmpty) {
+      final contactMissing = !state.miningContactConfigured;
+      final theme = Theme.of(context);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             minimal ? 'Sources' : 'Image sources',
-            style: Theme.of(context).textTheme.titleSmall,
+            style: theme.textTheme.titleSmall,
           ),
           const SizedBox(height: 6),
           Text(
-            warning ??
-                'No retrieval sources available. Restart the backend after pip install -r requirements.txt.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
-                ),
+            contactMissing
+                ? 'Save your contact email above to enable Wikimedia Commons.'
+                : (warning ??
+                    'No download sources are available for this install.'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: contactMissing
+                  ? theme.colorScheme.onSurface.withValues(alpha: 0.72)
+                  : theme.colorScheme.error,
+            ),
           ),
         ],
       );

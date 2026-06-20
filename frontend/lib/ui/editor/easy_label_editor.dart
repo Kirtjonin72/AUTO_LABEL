@@ -171,18 +171,11 @@ class _EasyLabelEditorState extends State<EasyLabelEditor> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Consumer<AppStateProvider>(
-                        builder: (context, state, _) =>
-                            _EditorTopBar(state: state),
-                      ),
+                      const _EditorTopBar(),
                       Expanded(
                         child: _EditorStage(
                           focusNode: _focusNode,
                         ),
-                      ),
-                      Consumer<AppStateProvider>(
-                        builder: (context, state, _) =>
-                            _EditorBottomBar(state: state),
                       ),
                     ],
                   ),
@@ -786,12 +779,11 @@ class _EditorSidebar extends StatelessWidget {
 }
 
 class _EditorTopBar extends StatelessWidget {
-  const _EditorTopBar({required this.state});
-
-  final AppStateProvider state;
+  const _EditorTopBar();
 
   @override
   Widget build(BuildContext context) {
+    final state = context.watch<AppStateProvider>();
     final image = state.currentDatasetImage;
     final total = state.datasetTotalCount;
     final category = state.activeCategory;
@@ -808,49 +800,103 @@ class _EditorTopBar extends StatelessWidget {
         color: EditorTheme.panelBg,
         border: Border(bottom: BorderSide(color: EditorTheme.border)),
       ),
-      child: Row(
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  total == 0
-                      ? 'No dataset loaded'
-                      : image?.fileName ?? '',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: tool == EditorInteractionTool.eraser
-                            ? EditorTheme.danger
-                            : EditorTheme.accentHover,
-                        fontWeight: FontWeight.w600,
-                      ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      total == 0
+                          ? 'No dataset loaded'
+                          : image?.fileName ?? '',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: tool == EditorInteractionTool.eraser
+                                ? EditorTheme.danger
+                                : EditorTheme.accentHover,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      detailLine,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: EditorTheme.muted,
+                          ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  detailLine,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: EditorTheme.muted,
-                      ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              ),
+              if (total > 0)
+                _EditorImageNavigator(
+                  frame: state.editorNavigationPosition,
+                  total: total,
+                  enabled: !state.editorBusy && !state.samProcessing,
+                  onPrevious: () =>
+                      context.read<AppStateProvider>().navigateEditor(-1),
+                  onNext: () =>
+                      context.read<AppStateProvider>().navigateEditor(1),
                 ),
-              ],
-            ),
+            ],
           ),
-          if (total > 0) ...[
-            const SizedBox(width: 12),
-            _EditorImageNavigator(
-              frame: state.editorNavigationPosition,
-              total: total,
-              enabled: !state.editorBusy && !state.samProcessing,
-              onPrevious: () =>
-                  context.read<AppStateProvider>().navigateEditor(-1),
-              onNext: () =>
-                  context.read<AppStateProvider>().navigateEditor(1),
+          if (state.editorToastMessage?.trim().isNotEmpty == true)
+            IgnorePointer(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 120),
+                  child: _EditorTopBarStatus(
+                    message: state.editorToastMessage,
+                  ),
+                ),
+              ),
             ),
-          ],
         ],
+      ),
+    );
+  }
+}
+
+class _EditorTopBarStatus extends StatelessWidget {
+  const _EditorTopBarStatus({required this.message});
+
+  final String? message;
+
+  static bool _looksLikeError(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('fail') ||
+        lower.contains('error') ||
+        lower.contains('could not') ||
+        lower.contains('not ready');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = message?.trim();
+    if (text == null || text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final isError = _looksLikeError(text);
+    final color = isError ? EditorTheme.danger : EditorTheme.accentHover;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 150),
+      child: Text(
+        text,
+        key: ValueKey(text),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
       ),
     );
   }
@@ -1223,42 +1269,6 @@ class _BrushRadiusControlState extends State<_BrushRadiusControl> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _EditorBottomBar extends StatelessWidget {
-  const _EditorBottomBar({required this.state});
-
-  final AppStateProvider state;
-
-  @override
-  Widget build(BuildContext context) {
-    final toast = state.statusMessage?.trim();
-    final showToast = toast != null && toast.isNotEmpty;
-    if (!showToast) {
-      return const SizedBox.shrink();
-    }
-
-    return Container(
-      height: EditorTheme.bottomBarHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      decoration: const BoxDecoration(
-        color: EditorTheme.panelBg,
-        border: Border(top: BorderSide(color: EditorTheme.border)),
-      ),
-      child: Center(
-        child: Text(
-          toast,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: EditorTheme.accentHover,
-                fontWeight: FontWeight.w600,
-              ),
-        ),
-      ),
     );
   }
 }

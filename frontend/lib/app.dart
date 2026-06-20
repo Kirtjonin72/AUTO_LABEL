@@ -2,6 +2,9 @@
 ///
 /// Creates the global [AppStateProvider] (state + backend), applies the dark
 /// editor theme, and shows [HomeScreen]. Shuts down the backend on dispose.
+import 'dart:async';
+import 'dart:io';
+
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/screens/home_screen.dart';
@@ -26,7 +29,11 @@ class _AutolabelAppState extends State<AutolabelApp> {
 
   @override
   void dispose() {
-    _provider.shutdown();
+    if (Platform.isWindows) {
+      _provider.shutdownSync();
+    } else {
+      unawaited(_provider.shutdown());
+    }
     _provider.dispose();
     super.dispose();
   }
