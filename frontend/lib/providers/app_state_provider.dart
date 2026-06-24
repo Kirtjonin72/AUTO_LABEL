@@ -53,9 +53,11 @@ class AppStateProvider extends ChangeNotifier {
   final RuntimeBootstrapService _runtimeBootstrap;
 
   bool _initializing = true;
+  bool _bootstrapIsFirstTimeSetup = false;
   bool _backendReady = false;
   bool _isRunningAgent = false;
   bool _agentStopPending = false;
+  int _lastPipelineEditorRefresh = 0;
   String? _statusMessage;
   String? _editorToastMessage;
   Timer? _editorToastTimer;
@@ -150,6 +152,7 @@ class AppStateProvider extends ChangeNotifier {
   // --- Getters: backend and agent state ---
 
   bool get initializing => _initializing;
+  bool get bootstrapIsFirstTimeSetup => _bootstrapIsFirstTimeSetup;
   bool get backendReady => _backendReady;
   bool get isRunningAgent => _isRunningAgent;
   bool get canStopAgentDownload =>
@@ -1013,26 +1016,37 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     _initializing = true;
+    _bootstrapIsFirstTimeSetup = false;
     _bootstrapProgress = null;
-    _statusMessage = 'Starting AUTOLABEL...';
+    _statusMessage = 'Loading...';
     notifyListeners();
 
     try {
       final installRoot = ProjectPaths.projectRoot();
       if (ProjectPaths.isThinReleaseInstall(installRoot)) {
-        _statusMessage = 'Setting up AUTOLABEL...';
+        final manifest = await _runtimeBootstrap.loadManifest();
+        final needsRuntimeInstall =
+            !(await _runtimeBootstrap.isRuntimeReady(manifest));
+        if (needsRuntimeInstall) {
+          _bootstrapIsFirstTimeSetup = true;
+          _statusMessage = 'Setting up AUTOLABEL...';
+        } else {
+          _statusMessage = 'Starting backend...';
+        }
         notifyListeners();
-        final installed = await _runtimeBootstrap.ensureRuntime(
-          onProgress: ({required message, progress}) {
-            _statusMessage = message;
-            _bootstrapProgress = progress;
-            notifyListeners();
-          },
-        );
-        _engineConfig = _engineConfig.copyWith(device: installed.device);
+        if (needsRuntimeInstall) {
+          final installed = await _runtimeBootstrap.ensureRuntime(
+            onProgress: ({required message, progress}) {
+              _statusMessage = message;
+              _bootstrapProgress = progress;
+              notifyListeners();
+            },
+          );
+          _engineConfig = _engineConfig.copyWith(device: installed.device);
+        }
       }
 
-      _statusMessage = 'Almost ready...';
+      _statusMessage = 'Starting backend...';
       _bootstrapProgress = null;
       notifyListeners();
 
@@ -1040,6 +1054,7 @@ class AppStateProvider extends ChangeNotifier {
       _statusMessage = 'Loading your workspace...';
       _backendReady = true;
       _initializing = false;
+      _bootstrapIsFirstTimeSetup = false;
       _bootstrapProgress = null;
       notifyListeners();
       await refreshProjects();
@@ -1051,6 +1066,7 @@ class AppStateProvider extends ChangeNotifier {
       _statusMessage =
           'Could not start AUTOLABEL: $error\nSee log: $logHint';
       _initializing = false;
+      _bootstrapIsFirstTimeSetup = false;
       _bootstrapProgress = null;
       notifyListeners();
     }
@@ -1130,6 +1146,11 @@ class AppStateProvider extends ChangeNotifier {
     }
     if (workspace == AppWorkspace.editor && _backendReady) {
       unawaited(refreshModelStatus());
+      if (_editorReady &&
+          _editorCategories.isEmpty &&
+          _annotationCount > 0) {
+        unawaited(_refreshEditorCategories());
+      }
     }
     if (workspace == AppWorkspace.models && _backendReady) {
       unawaited(refreshModelStatus());
@@ -1595,11 +1616,10 @@ class AppStateProvider extends ChangeNotifier {
     final categories = (raw ?? const [])
         .map((item) => EditorCategory.fromJson(item as Map<String, dynamic>))
         .toList();
-    _editorCategories = categories.isEmpty
-        ? const [EditorCategory(id: 1, name: 'object')]
-        : categories;
-    _activeCategoryIndex =
-        _activeCategoryIndex.clamp(0, _editorCategories.length - 1);
+    _editorCategories = categories;
+    _activeCategoryIndex = categories.isEmpty
+        ? 0
+        : _activeCategoryIndex.clamp(0, categories.length - 1);
   }
 
   Future<void> renameEditorCategory(int categoryId, String name) async {
@@ -1725,12 +1745,6 @@ class AppStateProvider extends ChangeNotifier {
     final folder = _activeDatasetDir;
     if (folder == null) {
       _flashEditorToast('Open a project or folder first');
-      notifyListeners();
-      return;
-    }
-
-    if (_editorCategories.length <= 1) {
-      _flashEditorToast('Cannot delete the last class');
       notifyListeners();
       return;
     }
@@ -1991,6 +2005,7 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     _isRunningAgent = true;
+    _lastPipelineEditorRefresh = 0;
     _progress = const AgentProgress(
       phase: AgentPhase.labeling,
       current: 0,
@@ -2835,11 +2850,7 @@ class AppStateProvider extends ChangeNotifier {
       final categories = (response['categories'] as List<dynamic>? ?? const [])
           .map((item) => EditorCategory.fromJson(item as Map<String, dynamic>))
           .toList();
-      if (categories.isNotEmpty) {
-        _editorCategories = categories;
-      } else {
-        _editorCategories = const [EditorCategory(id: 1, name: 'object')];
-      }
+      _editorCategories = categories;
       _activeCategoryIndex = 0;
       _editorReady = _datasetTotalCount > 0;
       _applyAnnotationMode(response['annotation_mode'] as String?);
@@ -3153,6 +3164,7 @@ class AppStateProvider extends ChangeNotifier {
             : event['file_name'] as String?,
       );
       _statusMessage = null;
+      _maybeRefreshEditorDuringPipeline(event);
       return;
     }
 
@@ -3174,6 +3186,9 @@ class AppStateProvider extends ChangeNotifier {
                 ? 'Labeling stopped after $total images'
                 : 'Labeling stopped');
         _agentStopPending = false;
+        if (total > 0) {
+          unawaited(_syncEditorAfterPipeline(event));
+        }
         return;
       }
 
@@ -3191,10 +3206,7 @@ class AppStateProvider extends ChangeNotifier {
                 : 'Labels saved to project ${_activeProject!.name}');
         if (total > 0) {
           _workspace = AppWorkspace.editor;
-          unawaited(_openEditorAfterLabeling(
-            projectId: projectId,
-            initialFileName: event['first_labeled_file_name'] as String?,
-          ));
+          unawaited(_syncEditorAfterPipeline(event));
         }
       } else if (_inputFolder != null) {
         _statusMessage = resultMessage ??
@@ -3204,13 +3216,115 @@ class AppStateProvider extends ChangeNotifier {
         if (total > 0) {
           _editorFolder = _inputFolder;
           _workspace = AppWorkspace.editor;
-          unawaited(_openEditorAfterLabeling(
-            folder: _inputFolder,
-            initialFileName: event['first_labeled_file_name'] as String?,
-          ));
+          unawaited(_syncEditorAfterPipeline(event));
         }
       }
       return;
+    }
+  }
+
+  int _pipelineImagesProcessed(Map<String, dynamic> event) {
+    final processed = event['images_processed'] ?? event['current'];
+    if (processed is num) {
+      return processed.toInt();
+    }
+    return 0;
+  }
+
+  void _maybeRefreshEditorDuringPipeline(Map<String, dynamic> event) {
+    if (_activeProject == null && _inputFolder == null) {
+      return;
+    }
+    final done = _pipelineImagesProcessed(event);
+    if (done <= 0) {
+      return;
+    }
+    if (done != 1 && done - _lastPipelineEditorRefresh < 3) {
+      return;
+    }
+    _lastPipelineEditorRefresh = done;
+    unawaited(_refreshEditorCategories());
+  }
+
+  Future<void> _syncEditorAfterPipeline(Map<String, dynamic> event) async {
+    final done = _pipelineImagesProcessed(event);
+    if (done <= 0) {
+      return;
+    }
+
+    final initialFileName = event['first_labeled_file_name'] as String?;
+    try {
+      final projectId = event['project_id'] as String?;
+      if (projectId != null && _activeProject?.id == projectId) {
+        await refreshProjects();
+        final refreshed = _projects.firstWhere(
+          (item) => item.id == projectId,
+          orElse: () => _activeProject!,
+        );
+        _activeProject = refreshed;
+        await _loadEditorDataset(
+          refreshed.toPayload(),
+          initialFileName: initialFileName,
+        );
+        _patchActiveProjectStatsFromEditor();
+        return;
+      }
+
+      final folder = _inputFolder;
+      if (folder != null) {
+        await _loadEditorDataset(
+          {'output_dir': folder},
+          initialFileName: initialFileName,
+        );
+      }
+    } catch (error) {
+      _statusMessage = 'Labels saved, but editor reload failed: $error';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _refreshEditorCategories() async {
+    if (!_backendReady || _activeDatasetDir == null) {
+      return;
+    }
+
+    try {
+      final response = await _webSocketService.loadDataset(
+        _datasetPayload(),
+        offset: 0,
+        limit: 1,
+      );
+      if (response['type'] == 'error') {
+        return;
+      }
+
+      final categories = (response['categories'] as List<dynamic>? ?? const [])
+          .map((item) => EditorCategory.fromJson(item as Map<String, dynamic>))
+          .toList();
+      _editorCategories = categories;
+      _activeCategoryIndex = categories.isEmpty
+          ? 0
+          : _activeCategoryIndex.clamp(0, categories.length - 1);
+      _applyAnnotationCount(
+        (response['annotation_count'] as num?)?.toInt() ?? _annotationCount,
+      );
+      final labeledCount = response['labeled_count'];
+      if (labeledCount is num) {
+        _labeledImageCount = labeledCount.toInt();
+      }
+      notifyListeners();
+
+      if (_editorReady && currentDatasetImage != null) {
+        final index = _selectedImageIndex;
+        final generation = ++_annotationLoadGeneration;
+        await _loadAnnotationsForFile(
+          index,
+          currentDatasetImage!.fileName,
+          generation,
+        );
+      }
+    } catch (_) {
+      // Keep current editor state if a background refresh fails.
     }
   }
 

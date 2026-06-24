@@ -109,6 +109,18 @@ class ProjectPaths {
     return p.join(Directory.current.path, 'AUTOLABEL');
   }
 
+  static String normalizeImagesDir(String path) {
+    try {
+      var resolved = p.normalize(Directory(path).absolute.path);
+      if (Platform.isWindows) {
+        resolved = resolved.replaceAll('/', '\\').toLowerCase();
+      }
+      return resolved;
+    } catch (_) {
+      return path.trim();
+    }
+  }
+
   static String runtimeRoot() => p.join(appSupportRoot(), 'runtime');
 
   static String runtimeDownloadsDir() =>

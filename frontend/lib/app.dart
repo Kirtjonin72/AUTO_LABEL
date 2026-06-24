@@ -18,22 +18,40 @@ class AutolabelApp extends StatefulWidget {
   State<AutolabelApp> createState() => _AutolabelAppState();
 }
 
-class _AutolabelAppState extends State<AutolabelApp> {
+class _AutolabelAppState extends State<AutolabelApp> with WidgetsBindingObserver {
   late final AppStateProvider _provider;
+  bool _shutdownStarted = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _provider = AppStateProvider();
   }
 
-  @override
-  void dispose() {
+  void _shutdownBackend() {
+    if (_shutdownStarted) {
+      return;
+    }
+    _shutdownStarted = true;
     if (Platform.isWindows) {
       _provider.shutdownSync();
     } else {
       unawaited(_provider.shutdown());
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      _shutdownBackend();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _shutdownBackend();
     _provider.dispose();
     super.dispose();
   }
@@ -48,6 +66,7 @@ class _AutolabelAppState extends State<AutolabelApp> {
         darkTheme: EditorTheme.materialTheme(),
         themeMode: ThemeMode.dark,
         home: const HomeScreen(),
-      ),    );
+      ),
+    );
   }
 }

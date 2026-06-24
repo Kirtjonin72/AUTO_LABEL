@@ -516,6 +516,14 @@ class BackendWebSocketService {
     );
   }
 
+  Future<void> closeProject(String projectId) async {
+    await request(
+      'close_project',
+      {'project_id': projectId},
+      acceptTypes: ['project_closed', 'error'],
+    );
+  }
+
   Future<Map<String, dynamic>> getImageAnnotations(
     Map<String, dynamic> payload,
   ) {

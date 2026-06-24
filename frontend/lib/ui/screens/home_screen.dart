@@ -58,17 +58,19 @@ class _HomeScreenState extends State<HomeScreen> {
                           value: state.bootstrapProgress,
                         ),
                       ],
-                      const SizedBox(height: 20),
-                      Text(
-                        'First-time setup may take a few minutes. Please keep the app open.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
-                                  .withValues(alpha: 0.65),
-                            ),
-                      ),
+                      if (state.bootstrapIsFirstTimeSetup) ...[
+                        const SizedBox(height: 20),
+                        Text(
+                          'First-time setup may take a few minutes. Please keep the app open.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.65),
+                              ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

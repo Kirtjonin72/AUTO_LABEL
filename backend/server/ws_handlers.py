@@ -200,6 +200,14 @@ def handle_project_command(
         except (FileNotFoundError, OSError) as exc:
             return {"type": "error", "message": str(exc)}
 
+    if command == "close_project":
+        try:
+            project_id = str(payload["project_id"])
+            services.annotations.release_project(project_id, projects)
+            return {"type": "project_closed", "project_id": project_id}
+        except (KeyError, FileNotFoundError) as exc:
+            return {"type": "error", "message": str(exc)}
+
     return None
 
 

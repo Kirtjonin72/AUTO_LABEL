@@ -69,6 +69,8 @@ DEFAULT_ENGINE_CONFIG = {
 
     "dtype": "float16",
 
+    "inference_max_side": 0,
+
 }
 
 

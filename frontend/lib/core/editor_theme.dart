@@ -21,6 +21,7 @@ abstract final class EditorTheme {
   static const sidebarWidth = 248.0;
   static const topBarHeight = 56.0;
   static const bottomBarHeight = 52.0;
+  static const stageInset = 20.0;
 
   static const fontFamily = 'ExpletusSans';
 

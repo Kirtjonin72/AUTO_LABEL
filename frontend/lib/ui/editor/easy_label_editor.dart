@@ -290,7 +290,7 @@ Widget _buildCategoryTile(
                   size: 16,
                   color: EditorTheme.muted,
                 ),
-                onPressed: state.editorReady && state.editorCategories.length > 1
+                onPressed: state.editorReady
                     ? () => _confirmDeleteClassDialog(
                           context,
                           category.id,
@@ -791,7 +791,11 @@ class _EditorTopBar extends StatelessWidget {
 
     final detailLine = total == 0
         ? 'Open a folder from the sidebar'
-        : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
+        : category == null
+            ? state.editorPanopticMode
+                ? 'Add thing/stuff classes (sidebar) or run Label folder from Create${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}'
+                : 'Add a class to label with SAM${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}'
+            : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
 
     return Container(
       height: EditorTheme.topBarHeight,
@@ -1095,7 +1099,8 @@ class _EditorStage extends StatelessWidget {
               annotations: state.visibleAnnotations,
               annotationMode: state.editorAnnotationMode,
               tool: state.interactionTool,
-              activeClassColor: state.activeCategory.color,
+              activeClassColor:
+                  state.activeCategory?.color ?? EditorTheme.accent,
               categoryColors: state.editorCategoryColors,
               brushRadius: brushRadius,
               inputBlocked: state.samProcessing,

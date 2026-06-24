@@ -734,13 +734,19 @@ class _GridTileSnapshot {
   @override
   bool operator ==(Object other) {
     return other is _GridTileSnapshot &&
-        other.image == image &&
+        other.image?.fileName == image?.fileName &&
+        other.image?.labeled == image?.labeled &&
         other.isSelected == isSelected &&
         other.isDeletingGlobal == isDeletingGlobal;
   }
 
   @override
-  int get hashCode => Object.hash(image, isSelected, isDeletingGlobal);
+  int get hashCode => Object.hash(
+        image?.fileName,
+        image?.labeled,
+        isSelected,
+        isDeletingGlobal,
+      );
 }
 
 class _GridTile extends StatelessWidget {

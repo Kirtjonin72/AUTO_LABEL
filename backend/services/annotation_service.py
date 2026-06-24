@@ -1714,8 +1714,6 @@ class AnnotationService:
         category_id = int(payload["category_id"])
         builder, images_dir, _ = self._ensure_dataset(paths)
         categories = builder.data.get("categories") or []
-        if len(categories) <= 1:
-            raise ValueError("Cannot delete the last class")
         if not any(int(category["id"]) == category_id for category in categories):
             raise ValueError(f"Category not found: {category_id}")
 

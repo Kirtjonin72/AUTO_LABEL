@@ -47,6 +47,16 @@ var
 begin
   Exec('taskkill', '/IM autolabel.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill', '/IM autolabel_backend.exe /F /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('powershell', '-NoProfile -Command "Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure RemoveAutolabelAppData;
+var
+  AppDataDir: String;
+begin
+  AppDataDir := ExpandConstant('{localappdata}\AUTOLABEL');
+  if DirExists(AppDataDir) then
+    DelTree(AppDataDir, True, True, True);
 end;
 
 function InitializeSetup(): Boolean;
@@ -65,4 +75,10 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     StopAutolabelProcesses;
+
+  if CurUninstallStep = usPostUninstall then
+  begin
+    StopAutolabelProcesses;
+    RemoveAutolabelAppData;
+  end;
 end;

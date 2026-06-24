@@ -29,6 +29,9 @@ Data location
 - AI engine (downloaded): %LOCALAPPDATA%\AUTOLABEL\runtime\
 - Model weights (on demand): %LOCALAPPDATA%\AUTOLABEL\checkpoints\
 
+Uninstalling AUTOLABEL removes the program and all data under
+%LOCALAPPDATA%\AUTOLABEL\ (projects, runtime, models, logs).
+
 Logs (support)
 --------------
 - %LOCALAPPDATA%\AUTOLABEL\logs\backend.log

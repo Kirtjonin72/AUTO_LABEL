@@ -32,10 +32,13 @@ class ControlsReference extends StatelessWidget {
                 ],
                 action: 'Next image',
               ),
-              _ShortcutItem(keys: ['E'], action: 'Cycle SAM, brush, and eraser'),
+              _ShortcutItem(keys: ['E'], action: 'Change between tools'),
               _ShortcutItem(combo: ['Ctrl', 'Z'], action: 'Undo'),
               _ShortcutItem(combo: ['Ctrl', 'Y'], action: 'Redo'),
-              _ShortcutItem(keys: ['M'], action: 'Clear current image'),
+              _ShortcutItem(
+                keys: ['M'],
+                action: 'Clear all labels on the current image',
+              ),
               _ShortcutItem(keys: ['Del'], action: 'Delete current image'),
               _ShortcutItem(
                 alternatives: [
@@ -74,7 +77,7 @@ class ControlsReference extends StatelessWidget {
               _ItemDivider(),
               _GuideLine(
                 label: 'Right-drag',
-                detail: 'Pan the canvas.',
+                detail: 'Pan the canvas (when zoomed in).',
               ),
             ],
           ),

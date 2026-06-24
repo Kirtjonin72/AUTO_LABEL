@@ -45,7 +45,7 @@ class PipelineRequest:
             paths = ProjectService().dataset_paths(str(project_id))
             output_dir = str(paths.export_dir)
             annotations_path = str(paths.annotations_path)
-            if not folder_path and paths.images_dir is not None:
+            if paths.images_dir is not None:
                 folder_path = str(paths.images_dir)
         else:
             output_dir = str(payload.get("output_dir") or payload.get("export_dir") or ".")

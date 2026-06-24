@@ -74,21 +74,29 @@ class _ViewportMapping {
     required Size image,
     double zoom = 1.0,
     Offset pan = Offset.zero,
+    double inset = EditorTheme.stageInset,
   }) {
     if (image.width <= 0 || image.height <= 0) {
       return const _ViewportMapping(Rect.zero, 1);
     }
+    final inner = Size(
+      math.max(0, viewport.width - inset * 2),
+      math.max(0, viewport.height - inset * 2),
+    );
+    if (inner.width <= 0 || inner.height <= 0) {
+      return const _ViewportMapping(Rect.zero, 1);
+    }
     final baseScale = math.min(
-      viewport.width / image.width,
-      viewport.height / image.height,
+      inner.width / image.width,
+      inner.height / image.height,
     );
     final scale = baseScale * zoom;
     final width = image.width * scale;
     final height = image.height * scale;
     return _ViewportMapping(
       Rect.fromLTWH(
-        (viewport.width - width) * 0.5 + pan.dx,
-        (viewport.height - height) * 0.5 + pan.dy,
+        inset + (inner.width - width) * 0.5 + pan.dx,
+        inset + (inner.height - height) * 0.5 + pan.dy,
         width,
         height,
       ),
@@ -167,18 +175,22 @@ class _LabelCanvasState extends State<LabelCanvas> {
     if (_imageSize.width <= 0 || _imageSize.height <= 0) {
       return 1;
     }
+    final inset = EditorTheme.stageInset;
     return math.min(
-      viewport.width / _imageSize.width,
-      viewport.height / _imageSize.height,
+      (viewport.width - inset * 2) / _imageSize.width,
+      (viewport.height - inset * 2) / _imageSize.height,
     );
   }
 
   Offset _fitCenter(Size viewport, double scale) {
+    final inset = EditorTheme.stageInset;
+    final innerW = viewport.width - inset * 2;
+    final innerH = viewport.height - inset * 2;
     final width = _imageSize.width * scale;
     final height = _imageSize.height * scale;
     return Offset(
-      (viewport.width - width) * 0.5,
-      (viewport.height - height) * 0.5,
+      inset + (innerW - width) * 0.5,
+      inset + (innerH - height) * 0.5,
     );
   }
 
@@ -187,6 +199,9 @@ class _LabelCanvasState extends State<LabelCanvas> {
       return Offset.zero;
     }
 
+    final inset = EditorTheme.stageInset;
+    final innerW = viewport.width - inset * 2;
+    final innerH = viewport.height - inset * 2;
     final base = _baseScale(viewport);
     final scale = base * zoom;
     final displayW = _imageSize.width * scale;
@@ -196,17 +211,17 @@ class _LabelCanvasState extends State<LabelCanvas> {
     var panX = pan.dx;
     var panY = pan.dy;
 
-    if (displayW > viewport.width) {
-      final minPanX = viewport.width - fit.dx - displayW;
-      final maxPanX = -fit.dx;
+    if (displayW > innerW) {
+      final minPanX = inset + innerW - fit.dx - displayW;
+      final maxPanX = inset - fit.dx;
       panX = pan.dx.clamp(minPanX, maxPanX);
     } else {
       panX = 0;
     }
 
-    if (displayH > viewport.height) {
-      final minPanY = viewport.height - fit.dy - displayH;
-      final maxPanY = -fit.dy;
+    if (displayH > innerH) {
+      final minPanY = inset + innerH - fit.dy - displayH;
+      final maxPanY = inset - fit.dy;
       panY = pan.dy.clamp(minPanY, maxPanY);
     } else {
       panY = 0;

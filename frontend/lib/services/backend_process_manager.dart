@@ -104,7 +104,7 @@ class BackendProcessManager {
     await _waitForHealth(timeout: timeout);
   }
 
-  Future<void> stop() async {
+  Future<void> stop({bool force = false}) async {
     final process = _process;
     final managed = _managedBackend;
     _process = null;
@@ -122,7 +122,7 @@ class BackendProcessManager {
       }
     }
 
-    if (managed) {
+    if (managed || force) {
       await _killBackendPortListener();
       if (Platform.isWindows) {
         await Process.run(
@@ -139,7 +139,7 @@ class BackendProcessManager {
   }
 
   /// Best-effort synchronous stop for app exit on Windows (dispose cannot await).
-  void stopSync() {
+  void stopSync({bool force = false}) {
     if (!Platform.isWindows) {
       return;
     }
@@ -157,7 +157,7 @@ class BackendProcessManager {
       );
     }
 
-    if (managed) {
+    if (managed || force) {
       Process.runSync(
         'powershell',
         [
