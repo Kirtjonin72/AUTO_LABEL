@@ -29,9 +29,28 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  void _selectWorkspace(BuildContext context, AppStateProvider state, int index) {
+    final workspace = AppWorkspace.values[index];
+    if (workspace == AppWorkspace.editor && state.isEditorBlocked) {
+      return;
+    }
+    context.read<AppStateProvider>().setWorkspace(workspace);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppStateProvider>();
+
+    if (state.isEditorBlocked && state.workspace == AppWorkspace.editor) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) {
+          return;
+        }
+        context.read<AppStateProvider>().setWorkspace(
+              AppWorkspace.createDataset,
+            );
+      });
+    }
 
     return Scaffold(
       body: state.initializing
@@ -80,38 +99,48 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 NavigationRail(
                   selectedIndex: state.workspace.index,
-                  onDestinationSelected: (index) {
-                    context.read<AppStateProvider>().setWorkspace(
-                          AppWorkspace.values[index],
-                        );
-                  },
+                  onDestinationSelected: (index) =>
+                      _selectWorkspace(context, state, index),
                   labelType: NavigationRailLabelType.all,
-                  destinations: const [
-                    NavigationRailDestination(
+                  destinations: [
+                    const NavigationRailDestination(
                       icon: Icon(Icons.folder_special_outlined),
                       label: Text('Projects'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.auto_awesome),
                       label: Text('Create'),
                     ),
                     NavigationRailDestination(
-                      icon: Icon(Icons.draw),
-                      label: Text('Editor'),
+                      icon: Opacity(
+                        opacity: state.isEditorBlocked ? 0.38 : 1,
+                        child: const Icon(Icons.draw),
+                      ),
+                      label: Text(
+                        'Editor',
+                        style: TextStyle(
+                          color: state.isEditorBlocked
+                              ? Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.38)
+                              : null,
+                        ),
+                      ),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.memory_outlined),
                       label: Text('Models'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.build),
                       label: Text('Tools'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.keyboard_outlined),
                       label: Text('Controls'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.gavel_outlined),
                       label: Text('Legal'),
                     ),

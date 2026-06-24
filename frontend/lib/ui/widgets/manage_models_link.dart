@@ -51,7 +51,19 @@ class ManageModelsLink extends StatelessWidget {
             state.engineConfig.segmentationModel != 'none') ...[
           const SizedBox(height: 2),
           Text(
-            'The selected model is not installed. Open the Models tab and tap Install '
+            'The selected segmentation model is not installed. Open the Models tab and tap Install '
+            'before labeling.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: 0.65),
+                ),
+          ),
+        ],
+        if (state.usesFlorenceForLabeling &&
+            !state.selectedDetectionModelInstalled) ...[
+          const SizedBox(height: 2),
+          Text(
+            'The selected Florence-2 model is not installed. Open the Models tab and tap Install '
             'before labeling.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface

@@ -57,7 +57,6 @@ class AppStateProvider extends ChangeNotifier {
   bool _backendReady = false;
   bool _isRunningAgent = false;
   bool _agentStopPending = false;
-  int _lastPipelineEditorRefresh = 0;
   String? _statusMessage;
   String? _editorToastMessage;
   Timer? _editorToastTimer;
@@ -159,6 +158,17 @@ class AppStateProvider extends ChangeNotifier {
       _isRunningAgent && _progress.phase == AgentPhase.mining;
   bool get canStopLabeling =>
       _isRunningAgent && _progress.phase == AgentPhase.labeling;
+  /// Editor is locked while folder labeling or web download+label runs.
+  bool get isEditorBlocked {
+    if (!_isRunningAgent) {
+      return false;
+    }
+    return switch (_progress.phase) {
+      AgentPhase.labeling => true,
+      AgentPhase.mining => _labelImagesEnabled,
+      _ => false,
+    };
+  }
   bool get agentStopPending => _agentStopPending;
   String? get statusMessage => _statusMessage;
   String? get editorToastMessage => _editorToastMessage;
@@ -225,6 +235,17 @@ class AppStateProvider extends ChangeNotifier {
       return true;
     }
     return isModelInstalled(model);
+  }
+
+  bool get selectedDetectionModelInstalled =>
+      isModelInstalled(_engineConfig.detectionModel);
+
+  bool get usesFlorenceForLabeling {
+    if (_pipelineMode == 'detection') {
+      return true;
+    }
+    final model = _engineConfig.segmentationModel;
+    return model != null && model != 'none' && !model.startsWith('sam3');
   }
   bool get clipModelInstalled => isModelInstalled('clip-retrieval');
   bool get needsClipInstallHint =>
@@ -958,7 +979,10 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> openProject(AutolabelProject project) async {
+  Future<bool> openProject(AutolabelProject project) async {
+    if (isEditorBlocked) {
+      return false;
+    }
     _activeProject = project;
     _editorFolder = null;
     _editorReady = false;
@@ -971,6 +995,7 @@ class AppStateProvider extends ChangeNotifier {
     _syncCreateFromActiveProject();
     notifyListeners();
     await _loadEditorDataset(project.toPayload());
+    return true;
   }
 
   Future<bool> deleteProject(String projectId) async {
@@ -1128,6 +1153,9 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void setWorkspace(AppWorkspace workspace) {
+    if (workspace == AppWorkspace.editor && isEditorBlocked) {
+      return;
+    }
     if (_workspace == AppWorkspace.editor && workspace == AppWorkspace.projects) {
       _patchActiveProjectStatsFromEditor();
     }
@@ -1156,6 +1184,12 @@ class AppStateProvider extends ChangeNotifier {
       unawaited(refreshModelStatus());
     }
     notifyListeners();
+  }
+
+  void _redirectEditorIfBlocked() {
+    if (isEditorBlocked && _workspace == AppWorkspace.editor) {
+      _workspace = AppWorkspace.createDataset;
+    }
   }
 
   void _patchActiveProjectStatsFromEditor() {
@@ -1230,6 +1264,15 @@ class AppStateProvider extends ChangeNotifier {
         _editorAnnotationMode == EditorAnnotationMode.segmentation) {
       unawaited(_preloadSamModel());
     }
+    notifyListeners();
+  }
+
+  void setDetectionModel(String value) {
+    if (!AppConstants.detectionModels.contains(value)) {
+      return;
+    }
+    _engineConfig = _engineConfig.copyWith(detectionModel: value);
+    _syncEngineConfig();
     notifyListeners();
   }
 
@@ -1878,6 +1921,7 @@ class AppStateProvider extends ChangeNotifier {
       target: _totalImages,
     );
     _statusMessage = 'Mining images...';
+    _redirectEditorIfBlocked();
     notifyListeners();
 
     try {
@@ -2005,13 +2049,13 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     _isRunningAgent = true;
-    _lastPipelineEditorRefresh = 0;
     _progress = const AgentProgress(
       phase: AgentPhase.labeling,
       current: 0,
       target: 0,
     );
     _statusMessage = 'Loading models...';
+    _redirectEditorIfBlocked();
     notifyListeners();
 
     try {
@@ -3164,7 +3208,6 @@ class AppStateProvider extends ChangeNotifier {
             : event['file_name'] as String?,
       );
       _statusMessage = null;
-      _maybeRefreshEditorDuringPipeline(event);
       return;
     }
 
@@ -3229,21 +3272,6 @@ class AppStateProvider extends ChangeNotifier {
       return processed.toInt();
     }
     return 0;
-  }
-
-  void _maybeRefreshEditorDuringPipeline(Map<String, dynamic> event) {
-    if (_activeProject == null && _inputFolder == null) {
-      return;
-    }
-    final done = _pipelineImagesProcessed(event);
-    if (done <= 0) {
-      return;
-    }
-    if (done != 1 && done - _lastPipelineEditorRefresh < 3) {
-      return;
-    }
-    _lastPipelineEditorRefresh = done;
-    unawaited(_refreshEditorCategories());
   }
 
   Future<void> _syncEditorAfterPipeline(Map<String, dynamic> event) async {

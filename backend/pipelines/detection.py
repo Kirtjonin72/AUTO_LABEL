@@ -9,14 +9,6 @@ from backend.ai.florence_tasks import Detection, numpy_rgb_to_pil, phrase_ground
 from backend.pipelines.io import save_pipeline_image
 from backend.export.coco_builder import CocoBuilder
 from backend.pipelines.categories import category_id_for_label
-from backend.pipelines.class_roles import (
-    is_human_class,
-    is_sky_class,
-    is_vehicle_class,
-    max_box_area_ratio,
-    sky_query_aliases,
-    vehicle_query_aliases,
-)
 from backend.pipelines.detection_prompts import detection_prompt_variants
 from backend.pipelines.prompts import normalize_class_name, prompts_for_request
 from backend.services.types import PipelineRequest
@@ -28,10 +20,21 @@ logger = logging.getLogger(__name__)
 _MIN_FLORENCE_SCORE = 0.25
 _MIN_LABEL_MATCH = 0.5
 _MIN_COMBINED_SCORE = 0.45
+_MIN_FLORENCE_SCORE_PERSON = 0.18
+_MIN_COMBINED_SCORE_PERSON = 0.30
 _MIN_BOX_SIDE_PX = 8
 _MIN_BOX_AREA_RATIO = 0.0002
 _MAX_BOX_AREA_RATIO = 0.95
 _NMS_IOU = 0.55
+_NMS_IOU_PERSON = 0.35
+
+
+def _is_person_class(class_name: str) -> bool:
+    name = normalize_class_name(class_name)
+    return any(
+        token in name
+        for token in ("person", "people", "human", "pedestrian", "man", "woman")
+    )
 
 
 def _resolve_categories(request: PipelineRequest) -> list[dict[str, Any]]:
@@ -77,8 +80,6 @@ def _is_valid_box(
     bbox_xyxy: tuple[float, float, float, float],
     image_w: int,
     image_h: int,
-    *,
-    class_name: str = "",
 ) -> bool:
     x1, y1, x2, y2 = bbox_xyxy
     if x2 <= x1 or y2 <= y1:
@@ -88,86 +89,11 @@ def _is_valid_box(
     if width < _MIN_BOX_SIDE_PX or height < _MIN_BOX_SIDE_PX:
         return False
     area_ratio = _box_area_ratio(bbox_xyxy, image_w, image_h)
-    max_area = max_box_area_ratio(class_name, default=_MAX_BOX_AREA_RATIO)
-    if area_ratio < _MIN_BOX_AREA_RATIO or area_ratio > max_area:
+    if area_ratio < _MIN_BOX_AREA_RATIO or area_ratio > _MAX_BOX_AREA_RATIO:
         return False
     if x1 >= image_w or y1 >= image_h or x2 <= 0 or y2 <= 0:
         return False
     return True
-
-
-def _box_area(bbox_xyxy: tuple[float, float, float, float]) -> float:
-    x1, y1, x2, y2 = bbox_xyxy
-    return max(0.0, x2 - x1) * max(0.0, y2 - y1)
-
-
-def _box_center(bbox_xyxy: tuple[float, float, float, float]) -> tuple[float, float]:
-    x1, y1, x2, y2 = bbox_xyxy
-    return ((x1 + x2) / 2, (y1 + y2) / 2)
-
-
-def _point_in_box(
-    point_x: float,
-    point_y: float,
-    bbox_xyxy: tuple[float, float, float, float],
-) -> bool:
-    x1, y1, x2, y2 = bbox_xyxy
-    return x1 <= point_x <= x2 and y1 <= point_y <= y2
-
-
-def _suppress_cross_class_conflicts(detections: list[Detection]) -> list[Detection]:
-    """Drop human boxes that duplicate a vehicle box (e.g. person = whole car)."""
-    if len(detections) < 2:
-        return detections
-
-    drop: set[int] = set()
-    for left_index, left in enumerate(detections):
-        if left_index in drop:
-            continue
-        for right_index in range(left_index + 1, len(detections)):
-            if right_index in drop:
-                continue
-            right = detections[right_index]
-            left_human = is_human_class(left.label)
-            right_human = is_human_class(right.label)
-            left_vehicle = is_vehicle_class(left.label)
-            right_vehicle = is_vehicle_class(right.label)
-            if not ((left_human and right_vehicle) or (left_vehicle and right_human)):
-                continue
-
-            human = left if left_human else right
-            vehicle = right if left_human else left
-            human_index = left_index if left_human else right_index
-            overlap = _iou(human.bbox_xyxy, vehicle.bbox_xyxy)
-            human_center = _box_center(human.bbox_xyxy)
-            center_in_vehicle = _point_in_box(
-                human_center[0],
-                human_center[1],
-                vehicle.bbox_xyxy,
-            )
-            human_area = _box_area(human.bbox_xyxy)
-            vehicle_area = _box_area(vehicle.bbox_xyxy)
-            if vehicle_area <= 0:
-                continue
-            if center_in_vehicle or overlap >= 0.12:
-                drop.add(human_index)
-                logger.debug(
-                    "Dropped %r detection overlapping %r (IoU %.2f, center_inside=%s)",
-                    human.label,
-                    vehicle.label,
-                    overlap,
-                    center_in_vehicle,
-                )
-                continue
-            if overlap >= 0.35 and human_area >= 0.55 * vehicle_area:
-                drop.add(human_index)
-                logger.debug(
-                    "Dropped %r detection overlapping %r (IoU %.2f)",
-                    human.label,
-                    vehicle.label,
-                    overlap,
-                )
-    return [det for index, det in enumerate(detections) if index not in drop]
 
 
 def _iou(
@@ -215,17 +141,17 @@ def _accept_detection(
     image_w: int,
     image_h: int,
 ) -> Detection | None:
-    if is_sky_class(class_name):
-        center_x, center_y = _box_center(detection.bbox_xyxy)
-        if center_y > image_h * 0.48:
-            logger.debug(
-                "Rejected %r detection — sky center too low (y=%.0f)",
-                class_name,
-                center_y,
-            )
-            return None
+    if not _is_valid_box(detection.bbox_xyxy, image_w, image_h):
+        return None
 
-    if not _is_valid_box(detection.bbox_xyxy, image_w, image_h, class_name=class_name):
+    name = normalize_class_name(class_name)
+    center_y = (detection.bbox_xyxy[1] + detection.bbox_xyxy[3]) / 2
+    if any(token in name for token in ("sky", "cloud")) and center_y > image_h * 0.48:
+        return None
+    if any(
+        token in name
+        for token in ("road", "grass", "floor", "ground", "pavement", "asphalt")
+    ) and center_y < image_h * 0.38:
         return None
 
     label_score = _label_match_score(detection.label, class_name)
@@ -239,7 +165,10 @@ def _accept_detection(
         return None
 
     florence_score = detection.score
-    if florence_score < 1.0 and florence_score < _MIN_FLORENCE_SCORE:
+    min_florence = (
+        _MIN_FLORENCE_SCORE_PERSON if _is_person_class(class_name) else _MIN_FLORENCE_SCORE
+    )
+    if florence_score < 1.0 and florence_score < min_florence:
         logger.debug(
             "Rejected %r score %.2f below Florence threshold",
             class_name,
@@ -248,7 +177,10 @@ def _accept_detection(
         return None
 
     combined = florence_score * label_score
-    if combined < _MIN_COMBINED_SCORE:
+    min_combined = (
+        _MIN_COMBINED_SCORE_PERSON if _is_person_class(class_name) else _MIN_COMBINED_SCORE
+    )
+    if combined < min_combined:
         logger.debug(
             "Rejected %r combined score %.2f",
             class_name,
@@ -263,7 +195,7 @@ def _accept_detection(
     )
 
 
-def _query_variants_for_class(class_name: str, context_prompt: str) -> list[str]:
+def _query_variants_for_class(class_name: str) -> list[str]:
     variants: list[str] = []
     seen: set[str] = set()
 
@@ -276,15 +208,6 @@ def _query_variants_for_class(class_name: str, context_prompt: str) -> list[str]
     add(class_name)
     for variant in detection_prompt_variants(class_name):
         add(variant)
-    for alias in vehicle_query_aliases(class_name):
-        add(alias)
-    for alias in sky_query_aliases(class_name):
-        add(alias)
-
-    context = context_prompt.strip()
-    if context:
-        add(f"{context}, {class_name}")
-        add(f"{class_name} in {context}")
     return variants
 
 
@@ -293,13 +216,12 @@ def _detections_for_single_class(
     pil_image,
     class_name: str,
     *,
-    context_prompt: str,
     image_w: int,
     image_h: int,
 ) -> list[Detection]:
-    """One Florence phrase-grounding pass per class (same strategy as SAM 3.1 text prompts)."""
+    """One Florence phrase-grounding pass per class."""
     collected: list[Detection] = []
-    for query in _query_variants_for_class(class_name, context_prompt):
+    for query in _query_variants_for_class(class_name):
         raw = phrase_grounding(florence, pil_image, query)
         for detection in raw:
             accepted = _accept_detection(detection, class_name, image_w, image_h)
@@ -308,15 +230,14 @@ def _detections_for_single_class(
         if collected:
             break
 
-    return _nms_detections(collected, _NMS_IOU)
+    nms_iou = _NMS_IOU_PERSON if _is_person_class(class_name) else _NMS_IOU
+    return _nms_detections(collected, nms_iou)
 
 
 def detections_for_class_names(
     factory: AIEngineFactory,
     image_rgb,
     class_names: list[str],
-    *,
-    prompt: str = "",
 ) -> list[Detection]:
     """Run Florence phrase grounding once per class, with score and box filtering."""
     names = [name.strip() for name in class_names if name.strip()]
@@ -334,13 +255,10 @@ def detections_for_class_names(
                 florence,
                 pil_image,
                 name,
-                context_prompt=prompt,
                 image_w=image_w,
                 image_h=image_h,
             )
         )
-    if len(names) > 1:
-        merged = _suppress_cross_class_conflicts(merged)
     return merged
 
 
@@ -353,12 +271,7 @@ def _detections_for_prompt(
     class_names = [str(category["name"]) for category in categories]
     if not class_names:
         class_names = prompts_for_request(request)
-    return detections_for_class_names(
-        factory,
-        image_rgb,
-        class_names,
-        prompt=request.prompt,
-    )
+    return detections_for_class_names(factory, image_rgb, class_names)
 
 
 def run_detection_pipeline(

@@ -392,7 +392,7 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                 onChanged: state.setPrompt,
               ),
             ],
-            if (state.showLabelingConfig) ...[
+              if (state.showLabelingConfig) ...[
               const SizedBox(height: 20),
               _sectionHeader(context, 'Labeling'),
               PipelinePromptFields(
@@ -400,13 +400,8 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                 enabled: !running,
                 minimal: true,
               ),
-              if (state.pipelineMode != 'detection') ...[
-                const SizedBox(height: 12),
-                const EngineConfigPanel(),
-              ] else ...[
-                const SizedBox(height: 12),
-                ManageModelsLink(enabled: !running),
-              ],
+              const SizedBox(height: 12),
+              const EngineConfigPanel(),
               const SizedBox(height: 12),
               const ExportFormatPanel(embedded: true),
             ],

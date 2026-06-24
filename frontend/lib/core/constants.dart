@@ -39,12 +39,26 @@ class AppConstants {
   static String segmentationModelLabel(String id) =>
       segmentationModelLabels[id] ?? id;
 
+  /// Florence-2 variants used with SAM 2.1 for phrase grounding / detection.
+  static const detectionModels = [
+    'florence-2-base',
+    'florence-2-large',
+  ];
+
+  static const detectionModelLabels = {
+    'florence-2-base': 'Florence-2 Base',
+    'florence-2-large': 'Florence-2 Large',
+  };
+
+  static String detectionModelLabel(String id) =>
+      detectionModelLabels[id] ?? id;
+
   /// Create / pipeline picker: SAM 2.1 runs with Florence-2 for labeling.
   static String createSegmentationModelLabel(String id) {
     if (id == 'sam3.1') {
       return segmentationModelLabels[id] ?? id;
     }
-    return '${segmentationModelLabels[id] ?? id} + Florence-2';
+    return segmentationModelLabels[id] ?? id;
   }
 
   // --- Pipeline modes ---

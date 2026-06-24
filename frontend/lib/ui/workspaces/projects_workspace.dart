@@ -61,7 +61,21 @@ class ProjectsWorkspace extends StatelessWidget {
                         final project = projects[index - 1];
                         return ProjectCard(
                               project: project,
-                              onOpen: () => context.read<AppStateProvider>().openProject(project),
+                              onOpen: () async {
+                                final opened = await context
+                                    .read<AppStateProvider>()
+                                    .openProject(project);
+                                if (!opened && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Editor is locked while automatic labeling '
+                                        'is running. Stop it from Create first.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
                               onDelete: () async {
                                 final confirmed = await showDialog<bool>(
                                   context: context,
