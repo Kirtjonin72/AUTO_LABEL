@@ -7,9 +7,9 @@
                                         "label":  "NVIDIA GPU (CUDA 12.6)",
                                         "min_driver_version":  525,
                                         "filename":  "autolabel-runtime-cuda-cu126-0.1.0.zip",
-                                        "url":  "https://github.com/Kirtjonin72/AUTO_LABEL/releases/download/v0.1.0/autolabel-runtime-cuda-cu126-0.1.0.zip",
-                                        "sha256":  "1304084997db5a5c35cadfd5bf0fc336f4a2a5ff1c66a6f9678fd8dd891d86a4",
-                                        "size_bytes":  2847522012,
+                                        "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cuda-cu126-0.1.0.zip",
+                                        "sha256":  "36932ff4187a63181e4beb9aad5015a083f4ad9b67f747d233884a09efa20296",
+                                        "size_bytes":  2872408616,
                                         "part_filenames":  [
                                                                "autolabel-runtime-cuda-cu126-0.1.0.part1",
                                                                "autolabel-runtime-cuda-cu126-0.1.0.part2"
@@ -21,9 +21,9 @@
                                  "label":  "CPU",
                                  "min_driver_version":  0,
                                  "filename":  "autolabel-runtime-cpu-0.1.0.zip",
-                                 "url":  "https://github.com/Kirtjonin72/AUTO_LABEL/releases/download/v0.1.0/autolabel-runtime-cpu-0.1.0.zip",
-                                 "sha256":  "5f3e6e5311d84cbcc28534560adf3e1ed14c8fc222b66933c607c83db939e52a",
-                                 "size_bytes":  292925879
+                                 "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cpu-0.1.0.zip",
+                                 "sha256":  "06bf31433ebe4e1e767d6ae40bcd0c291be6c51b5eae4880a9b258a4b8b765fd",
+                                 "size_bytes":  297937283
                              }
                  }
 }
