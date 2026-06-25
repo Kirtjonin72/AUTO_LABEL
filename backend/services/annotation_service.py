@@ -876,6 +876,112 @@ class AnnotationService:
             "annotations": [],
         }
 
+    def restore_image_annotations(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Replace all annotations for one image atomically (used by editor undo/redo)."""
+        paths = resolve_dataset_paths(payload)
+        file_name = str(payload["file_name"])
+        raw_targets = list(payload.get("annotations") or [])
+        builder, _, _ = self._ensure_dataset(paths)
+        image = builder.find_image_by_name(file_name)
+        image_id = int(image["id"])
+        width = int(image["width"])
+        height = int(image["height"])
+
+        session = self._sessions.get(self._session_key(paths))
+        if session is not None:
+            self._drop_category_masks_for_image(session, image_id)
+
+        categories = {
+            int(category["id"]): str(category["name"])
+            for category in builder.data.get("categories") or []
+        }
+        coco_annotations: list[dict[str, Any]] = []
+        has_segmentation = False
+        max_ann_id = builder._next_ann_id - 1
+
+        for raw in raw_targets:
+            ann_id = int(raw["id"])
+            category_id = int(raw["category_id"])
+            bbox_norm = [float(v) for v in raw.get("bbox_norm") or [0.0, 0.0, 0.0, 0.0]]
+            polygon_norm = (
+                [float(v) for v in raw["polygon_norm"]]
+                if raw.get("polygon_norm")
+                else None
+            )
+            polygon_parts = (
+                [[float(v) for v in part] for part in raw.get("polygon_parts") or []]
+                if raw.get("polygon_parts")
+                else None
+            )
+
+            normalized_parts: list[list[float]] = []
+            if polygon_parts:
+                for part in polygon_parts:
+                    flat = denormalize_flat_coords(part, width, height)
+                    if len(flat) >= 6:
+                        normalized_parts.append(normalize_flat_coords(flat, width, height))
+            elif polygon_norm:
+                flat = denormalize_flat_coords(polygon_norm, width, height)
+                if len(flat) >= 6:
+                    normalized_parts.append(normalize_flat_coords(flat, width, height))
+
+            if normalized_parts:
+                segmentation = [
+                    denormalize_flat_coords(part, width, height) for part in normalized_parts
+                ]
+                x0 = min(min(part[i] for i in range(0, len(part), 2)) for part in segmentation)
+                y0 = min(min(part[i + 1] for i in range(0, len(part), 2)) for part in segmentation)
+                x1 = max(max(part[i] for i in range(0, len(part), 2)) for part in segmentation)
+                y1 = max(max(part[i + 1] for i in range(0, len(part), 2)) for part in segmentation)
+                bbox = [x0, y0, x1 - x0, y1 - y0]
+                area = float(sum(polygon_area(part) for part in segmentation))
+                has_segmentation = True
+            else:
+                bbox = bbox_xywh_pixels_from_xyxy_norm(bbox_norm, width, height)
+                bw, bh = bbox[2], bbox[3]
+                segmentation = []
+                area = float(bw * bh)
+
+            coco_annotations.append(
+                {
+                    "id": ann_id,
+                    "image_id": image_id,
+                    "category_id": category_id,
+                    "segmentation": segmentation,
+                    "bbox": bbox,
+                    "area": area,
+                    "iscrowd": 0,
+                }
+            )
+            max_ann_id = max(max_ann_id, ann_id)
+
+        if has_segmentation:
+            set_annotation_mode(builder.data, "segmentation")
+
+        builder.data["annotations"] = [
+            ann
+            for ann in builder.data.get("annotations") or []
+            if int(ann["image_id"]) != image_id
+        ]
+        builder.data["annotations"].extend(coco_annotations)
+        builder._next_ann_id = max(builder._next_ann_id, max_ann_id + 1)
+
+        self._save_edits(paths, builder, file_name=file_name)
+        restored = self._annotations_for_image(
+            builder,
+            image_id=image_id,
+            width=width,
+            height=height,
+            categories=categories,
+            raw_annotations=coco_annotations,
+        )
+        return {
+            "type": "image_annotations_restored",
+            "file_name": file_name,
+            "annotation_count": len(builder.data.get("annotations") or []),
+            "annotations": restored,
+        }
+
     def delete_dataset_image(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         file_name = str(payload["file_name"])

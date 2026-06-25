@@ -1,10 +1,14 @@
+"""Florence-2 phrase grounding for auto-labeling pipelines.
+
+Each prompt class is detected independently. Boxes are filtered by score,
+size, and simple spatial rules for sky/ground stuff classes. Person classes
+use slightly lower thresholds to keep small distant figures.
+"""
 from __future__ import annotations
 
 import copy
 import logging
-from typing import Any
 
-from backend.ai.factory import AIEngineFactory
 from backend.ai.florence_tasks import Detection, numpy_rgb_to_pil, phrase_grounding
 from backend.pipelines.io import save_pipeline_image
 from backend.export.coco_builder import CocoBuilder
@@ -22,6 +26,7 @@ _MIN_LABEL_MATCH = 0.5
 _MIN_COMBINED_SCORE = 0.45
 _MIN_FLORENCE_SCORE_PERSON = 0.18
 _MIN_COMBINED_SCORE_PERSON = 0.30
+# Relaxed gates for small / distant people; tighter NMS reduces duplicate boxes.
 _MIN_BOX_SIDE_PX = 8
 _MIN_BOX_AREA_RATIO = 0.0002
 _MAX_BOX_AREA_RATIO = 0.95

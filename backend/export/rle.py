@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 
-from backend.export.coco_helpers import image_ids_with_label_masks, iter_labeled_images
+from backend.export.coco_helpers import image_ids_with_label_masks
 from backend.export.raster import rasterize_annotation
 
 

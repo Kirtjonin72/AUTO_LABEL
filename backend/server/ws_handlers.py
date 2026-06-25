@@ -357,6 +357,13 @@ def handle_annotation_command(
     if command == "clear_image_annotations":
         return annotations.clear_image_annotations(payload)
 
+    if command == "restore_image_annotations":
+        # Atomic per-image restore for editor undo/redo stacks.
+        try:
+            return annotations.restore_image_annotations(payload)
+        except (KeyError, ValueError) as exc:
+            return {"type": "error", "message": str(exc)}
+
     if command == "delete_dataset_image":
         try:
             return annotations.delete_dataset_image(payload)

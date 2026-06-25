@@ -1125,8 +1125,7 @@ class _EditorStage extends StatelessWidget {
               onSessionFinish:
                   state.interactionTool == EditorInteractionTool.brush ||
                           state.interactionTool == EditorInteractionTool.eraser
-                      ? ({cancel = false}) =>
-                          state.finishStrokeSession(cancel: cancel)
+                      ? state.finishStrokeSession
                       : null,
               onCommitEraserMask:
                   state.interactionTool == EditorInteractionTool.eraser &&

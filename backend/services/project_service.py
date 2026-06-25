@@ -15,7 +15,7 @@ from backend.config import PROJECTS_DIR
 from backend.services.annotation_mode import set_annotation_mode
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.dataset_paths import DatasetPaths
-from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.services.project_storage import migrate_stray_annotations
 from backend.export.registry import DEFAULT_FORMATS_BY_PIPELINE_MODE
 from backend.services.pipeline_mode import (
     annotation_mode_for_pipeline,

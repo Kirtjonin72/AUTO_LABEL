@@ -1,5 +1,10 @@
-from __future__ import annotations
+"""Segmentation pipelines for instance, semantic, and panoptic auto-labeling.
 
+SAM 2 path: Florence boxes -> SAM masks, with light heuristics for stuff
+(sky/road) and vehicle/person overlap. SAM 3 path: text prompts on a shared
+image state.
+"""
+from __future__ import annotations
 import gc
 import logging
 from typing import Any
@@ -33,6 +38,7 @@ def _name_has_hint(name: str, hints: tuple[str, ...]) -> bool:
 
 
 def _things_process_order(categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Process vehicles before people so overlap filters have vehicle masks."""
     return sorted(
         categories,
         key=lambda category: (
@@ -65,6 +71,7 @@ def _person_on_vehicle(
     vehicle_boxes: list[tuple[float, float, float, float]],
     vehicle_mask: np.ndarray | None,
 ) -> bool:
+    """True when a person box sits inside or overlaps a vehicle detection."""
     center_x = (bbox_xyxy[0] + bbox_xyxy[2]) / 2
     center_y = (bbox_xyxy[1] + bbox_xyxy[3]) / 2
     for box in vehicle_boxes:
@@ -135,6 +142,7 @@ def _filter_stuff_mask(
     mask: np.ndarray,
     image_rgb: np.ndarray,
 ) -> np.ndarray | None:
+    """Reject or trim implausible sky/road masks using position and color cues."""
     if mask.sum() <= 0:
         return None
 
@@ -509,6 +517,7 @@ def build_panoptic_layers(
     things_categories: list[dict[str, Any]],
     stuff_categories: list[dict[str, Any]],
 ) -> tuple[np.ndarray, list[tuple[int, np.ndarray]]]:
+    """Build semantic (stuff) and instance (things) layers for panoptic export."""
     stuff_prompts = [str(category["name"]) for category in stuff_categories]
     stuff_ids = [int(category["id"]) for category in stuff_categories]
     things_prompts = [str(category["name"]) for category in things_categories]

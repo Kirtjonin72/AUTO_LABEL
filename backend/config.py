@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 
-from pathlib import Path
-
 from backend.runtime_paths import (
     checkpoints_dir,
     hf_cache_dir,

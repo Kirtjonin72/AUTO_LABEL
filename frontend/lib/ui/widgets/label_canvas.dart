@@ -11,7 +11,7 @@ import 'package:autolabel/ui/painters/brush_stroke_painter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-typedef StrokeSessionFinish = void Function({bool cancel});
+typedef StrokeSessionFinish = void Function();
 
 class LabelCanvas extends StatefulWidget {
   const LabelCanvas({
@@ -445,7 +445,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
         final points =
             _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
-          widget.onSessionFinish?.call(cancel: false);
+          widget.onSessionFinish?.call();
           setState(() {
             _pendingCommitStroke = points;
             _pendingCommitIsEraser = false;
@@ -462,13 +462,13 @@ class _LabelCanvasState extends State<LabelCanvas> {
             }),
           );
         } else {
-          widget.onSessionFinish?.call(cancel: true);
+          widget.onSessionFinish?.call();
         }
       } else if (_isEraserBrush) {
         final points =
             _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
-          widget.onSessionFinish?.call(cancel: false);
+          widget.onSessionFinish?.call();
           setState(() {
             _pendingCommitStroke = points;
             _pendingCommitIsEraser = true;
@@ -485,7 +485,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
             }),
           );
         } else {
-          widget.onSessionFinish?.call(cancel: true);
+          widget.onSessionFinish?.call();
         }
       } else if (_strokeDragging) {
         widget.onSessionFinish?.call();

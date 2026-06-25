@@ -1,3 +1,5 @@
+"""SAM 2 inference helpers: reusable image sessions and one-shot point prompts."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -74,57 +76,6 @@ class Sam2ImageSession:
                 )
             )
         return segments
-
-    def segment_point(
-        self,
-        point_xy: tuple[float, float],
-        *,
-        label: int = 1,
-    ) -> BoxSegment | None:
-        predictor = self._handle.predictor
-        assert predictor is not None
-
-        coords = np.array([point_xy], dtype=np.float32)
-        point_labels = np.array([label], dtype=np.int32)
-
-        with torch.inference_mode():
-            masks, scores, _ = predictor.predict(
-                point_coords=coords,
-                point_labels=point_labels,
-                multimask_output=True,
-            )
-
-        if masks.ndim == 4:
-            masks = masks.squeeze(1)
-        if masks.shape[0] == 0:
-            return None
-        best_idx = int(np.argmax(scores))
-        mask = (masks[best_idx] > 0).astype(np.uint8)
-        if mask.sum() <= 0:
-            return None
-        return BoxSegment(mask=mask, score=float(scores[best_idx]))
-
-
-def segment_from_boxes(
-    handle: Sam2ModelHandle,
-    image_rgb: np.ndarray,
-    boxes_xyxy: list[tuple[float, float, float, float]],
-) -> list[BoxSegment]:
-    if not boxes_xyxy:
-        return []
-    session = Sam2ImageSession(handle, image_rgb)
-    return session.segment_boxes(boxes_xyxy)
-
-
-def segment_from_point(
-    handle: Sam2ModelHandle,
-    image_rgb: np.ndarray,
-    point_xy: tuple[float, float],
-    *,
-    label: int = 1,
-) -> BoxSegment | None:
-    session = Sam2ImageSession(handle, image_rgb)
-    return session.segment_point(point_xy, label=label)
 
 
 def segment_from_points(

@@ -54,12 +54,8 @@ class AppConstants {
       detectionModelLabels[id] ?? id;
 
   /// Create / pipeline picker: SAM 2.1 runs with Florence-2 for labeling.
-  static String createSegmentationModelLabel(String id) {
-    if (id == 'sam3.1') {
-      return segmentationModelLabels[id] ?? id;
-    }
-    return segmentationModelLabels[id] ?? id;
-  }
+  static String createSegmentationModelLabel(String id) =>
+      segmentationModelLabels[id] ?? id;
 
   // --- Pipeline modes ---
 

@@ -681,6 +681,24 @@ class BackendWebSocketService {
     );
   }
 
+  Future<Map<String, dynamic>> restoreImageAnnotations({
+    required Map<String, dynamic> datasetPayload,
+    required String fileName,
+    required List<Map<String, dynamic>> annotations,
+  }) {
+    // Atomic replace of one image's annotations (editor undo/redo).
+    return request(
+      'restore_image_annotations',
+      {
+        ...datasetPayload,
+        'file_name': fileName,
+        'annotations': annotations,
+      },
+      acceptTypes: ['image_annotations_restored'],
+      timeout: const Duration(minutes: 2),
+    );
+  }
+
   Future<Map<String, dynamic>> deleteDatasetImage({
     required Map<String, dynamic> datasetPayload,
     required String fileName,

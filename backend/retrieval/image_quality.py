@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 logger = logging.getLogger(__name__)
 

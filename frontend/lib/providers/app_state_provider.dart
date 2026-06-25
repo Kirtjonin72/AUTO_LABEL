@@ -1,9 +1,10 @@
-/// Global application state (Provider).
-///
-/// Owns projects, active tab, AI engine config, prompts, web download, model
-/// installation, editor (annotations, SAM, brush), and Python backend WebSocket I/O.
-///
-/// See `docs/CODEBASE.md` for a full responsibility map.
+// Global application state (Provider).
+//
+// Owns projects, active tab, AI engine config, prompts, web download, model
+// installation, editor (annotations, SAM, brush), and Python backend WebSocket I/O.
+//
+// See `docs/CODEBASE.md` for a full responsibility map.
+
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -122,6 +123,9 @@ class AppStateProvider extends ChangeNotifier {
   bool _samProcessing = false;
   Offset? _pendingSamPoint;
   bool _strokeSessionActive = false;
+  /// One undo snapshot per eraser stroke session (first delete in session).
+  bool _strokeSessionUndoPushed = false;
+  /// Blocks concurrent undo/redo while a restore is in flight.
   bool _editorBusy = false;
   bool _imageDeleteInFlight = false;
   bool _annotationsLoading = false;
@@ -1187,6 +1191,7 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void _redirectEditorIfBlocked() {
+    // Auto-labeling runs on Create; keep user out of Editor until it finishes.
     if (isEditorBlocked && _workspace == AppWorkspace.editor) {
       _workspace = AppWorkspace.createDataset;
     }
@@ -2379,14 +2384,17 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void beginStrokeSession() {
+    // Groups eraser deletes into one undo step until the stroke ends.
     _strokeSessionActive = true;
+    _strokeSessionUndoPushed = false;
   }
 
-  void finishStrokeSession({bool cancel = false}) {
+  void finishStrokeSession() {
     if (!_strokeSessionActive) {
       return;
     }
     _strokeSessionActive = false;
+    _strokeSessionUndoPushed = false;
   }
 
   Future<bool> commitEraserMask(List<Offset> strokePoints) async {
@@ -2536,7 +2544,12 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final targetId = annotation.id;
-    if (!_strokeSessionActive) {
+    if (_strokeSessionActive) {
+      if (!_strokeSessionUndoPushed) {
+        _pushUndoSnapshot();
+        _strokeSessionUndoPushed = true;
+      }
+    } else {
       _pushUndoSnapshot();
     }
     try {
@@ -2545,7 +2558,7 @@ class AppStateProvider extends ChangeNotifier {
         annotationId: targetId,
       );
       if (response['type'] == 'error') {
-        if (!_strokeSessionActive && _undoStack.isNotEmpty) {
+        if (_undoStack.isNotEmpty) {
           _undoStack.removeLast();
         }
         _flashEditorToast(response['message'] as String? ?? 'Delete failed');
@@ -2553,7 +2566,7 @@ class AppStateProvider extends ChangeNotifier {
         return;
       }
       if (!_isStillOnImage(targetFileName)) {
-        if (!_strokeSessionActive && _undoStack.isNotEmpty) {
+        if (_undoStack.isNotEmpty) {
           _undoStack.removeLast();
         }
         return;
@@ -2569,7 +2582,7 @@ class AppStateProvider extends ChangeNotifier {
       _syncCurrentAnnotationsToCache();
       notifyListeners();
     } catch (error) {
-      if (!_strokeSessionActive && _undoStack.isNotEmpty) {
+      if (_undoStack.isNotEmpty) {
         _undoStack.removeLast();
       }
       _flashEditorToast('Delete failed: $error');
@@ -2814,27 +2827,57 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   Future<void> undoEditor() async {
-    if (_undoStack.isEmpty) {
-      _flashEditorToast('Nothing to undo');
+    if (_undoStack.isEmpty || _editorBusy) {
+      if (_undoStack.isEmpty) {
+        _flashEditorToast('Nothing to undo');
+      }
       return;
     }
 
     _redoStack.add(_cloneAnnotations(_currentAnnotations));
     final snapshot = _undoStack.removeLast();
-    await _restoreAnnotationSnapshot(snapshot);
+    _editorBusy = true;
     notifyListeners();
+    try {
+      await _restoreAnnotationSnapshot(snapshot);
+      _flashEditorToast('Undone');
+    } catch (error) {
+      _undoStack.add(snapshot);
+      if (_redoStack.isNotEmpty) {
+        _redoStack.removeLast();
+      }
+      _flashEditorToast('Undo failed: $error');
+    } finally {
+      _editorBusy = false;
+      notifyListeners();
+    }
   }
 
   Future<void> redoEditor() async {
-    if (_redoStack.isEmpty) {
-      _flashEditorToast('Nothing to redo');
+    if (_redoStack.isEmpty || _editorBusy) {
+      if (_redoStack.isEmpty) {
+        _flashEditorToast('Nothing to redo');
+      }
       return;
     }
 
     _undoStack.add(_cloneAnnotations(_currentAnnotations));
     final snapshot = _redoStack.removeLast();
-    await _restoreAnnotationSnapshot(snapshot);
+    _editorBusy = true;
     notifyListeners();
+    try {
+      await _restoreAnnotationSnapshot(snapshot);
+      _flashEditorToast('Redone');
+    } catch (error) {
+      _redoStack.add(snapshot);
+      if (_undoStack.isNotEmpty) {
+        _undoStack.removeLast();
+      }
+      _flashEditorToast('Redo failed: $error');
+    } finally {
+      _editorBusy = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _loadEditorDataset(
@@ -3356,42 +3399,6 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _openEditorAfterLabeling({
-    String? projectId,
-    String? folder,
-    String? initialFileName,
-  }) async {
-    _progress = AgentProgress(
-      phase: AgentPhase.completed,
-      current: _progress.current,
-      target: _progress.target,
-      detail: 'Opening editor...',
-    );
-    notifyListeners();
-    try {
-      if (projectId != null) {
-        await refreshProjects();
-        final refreshed = _projects.firstWhere(
-          (item) => item.id == projectId,
-          orElse: () => _activeProject!,
-        );
-        _activeProject = refreshed;
-        await _loadEditorDataset(
-          refreshed.toPayload(),
-          initialFileName: initialFileName,
-        );
-      } else if (folder != null) {
-        await _loadEditorDataset(
-          {'output_dir': folder},
-          initialFileName: initialFileName,
-        );
-      }
-    } catch (error) {
-      _statusMessage = 'Labels saved, but editor reload failed: $error';
-      notifyListeners();
-    }
-  }
-
   Future<void> _loadAnnotationsForFile(
     int index,
     String fileName,
@@ -3656,64 +3663,46 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   Future<void> _restoreAnnotationSnapshot(List<LabelAnnotation> snapshot) async {
+    // Single backend call replaces all annotations for the current image.
     final folder = _activeDatasetDir;
     final image = currentDatasetImage;
     if (folder == null || image == null) {
       return;
     }
 
-    final currentIds = _currentAnnotations.map((item) => item.id).toSet();
-    final targetIds = snapshot.map((item) => item.id).toSet();
-
-    for (final id in currentIds.difference(targetIds)) {
-      await _webSocketService.deleteAnnotation(
-        datasetPayload: _datasetPayload(),
-        annotationId: id,
-      );
+    final response = await _webSocketService.restoreImageAnnotations(
+      datasetPayload: _datasetPayload(),
+      fileName: image.fileName,
+      annotations: snapshot.map(_annotationSnapshotPayload).toList(),
+    );
+    if (response['type'] == 'error') {
+      throw StateError(response['message'] as String? ?? 'Restore failed');
     }
-
-    final restored = <LabelAnnotation>[];
-    for (final target in snapshot) {
-      final polygonParts = target.polygonParts.isNotEmpty
-          ? target.polygonParts
-          : (target.hasPolygon ? [target.polygonNorm] : const <List<double>>[]);
-
-      if (currentIds.contains(target.id)) {
-        await _webSocketService.updateAnnotation(
-          datasetPayload: _datasetPayload(),
-          annotationId: target.id,
-          polygonParts: polygonParts.isNotEmpty ? polygonParts : null,
-          polygonNorm: polygonParts.length == 1 ? polygonParts.first : null,
-          bboxNorm: polygonParts.isEmpty ? target.bboxNorm : null,
-        );
-        restored.add(target);
-      } else {
-        final response = await _webSocketService.createAnnotation(
-          datasetPayload: _datasetPayload(),
-          fileName: image.fileName,
-          label: target.label,
-          categoryId: target.categoryId,
-          bboxNorm: target.bboxNorm,
-          polygonParts: polygonParts.isNotEmpty ? polygonParts : null,
-          polygonNorm: polygonParts.length == 1 ? polygonParts.first : null,
-        );
-        if (response['type'] != 'error') {
-          restored.add(
-            LabelAnnotation.fromJson(
-              response['annotation'] as Map<String, dynamic>,
-            ),
-          );
-        }
-      }
-    }
-
     if (!_isStillOnImage(image.fileName)) {
       return;
     }
 
-    _currentAnnotations = restored;
+    _currentAnnotations = (response['annotations'] as List<dynamic>)
+        .map((item) => LabelAnnotation.fromJson(item as Map<String, dynamic>))
+        .toList();
     _annotationsFileName = image.fileName;
+    _applyAnnotationCountFromResponse(response);
     _syncCurrentAnnotationsToCache();
+  }
+
+  Map<String, dynamic> _annotationSnapshotPayload(LabelAnnotation item) {
+    return {
+      'id': item.id,
+      'category_id': item.categoryId,
+      'label': item.label,
+      'bbox_norm': item.bboxNorm,
+      if (item.polygonParts.isNotEmpty)
+        'polygon_parts': item.polygonParts
+            .map((part) => List<double>.from(part))
+            .toList(),
+      if (item.polygonParts.isEmpty && item.polygonNorm.isNotEmpty)
+        'polygon_norm': List<double>.from(item.polygonNorm),
+    };
   }
 
   void _adjustAnnotationCount(int delta) {
@@ -3744,6 +3733,7 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   void _pushUndoSnapshot() {
+    // Deep-copy current annotations; capped stack size prevents unbounded memory.
     _undoStack.add(_cloneAnnotations(_currentAnnotations));
     if (_undoStack.length > _undoMax) {
       _undoStack.removeAt(0);

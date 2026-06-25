@@ -79,10 +79,6 @@ def app_support_dir(root: Path | None = None) -> Path:
     return Path.home() / ".local" / "share" / "AUTOLABEL"
 
 
-def runtime_dir(root: Path | None = None) -> Path:
-    return app_support_dir(root) / "runtime"
-
-
 def checkpoints_dir(root: Path | None = None) -> Path:
     root = root or install_root()
     if is_dev_install(root):
