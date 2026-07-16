@@ -47,9 +47,11 @@ share/python-wheels/
 *.egg
 MANIFEST
 
-# PyInstaller
+# PyInstaller (keep project-specific manifest/spec files)
 *.manifest
+!frontend/windows/runner/runner.exe.manifest
 *.spec
+!backend/autolabel_backend.spec
 
 # Installer logs
 pip-log.txt

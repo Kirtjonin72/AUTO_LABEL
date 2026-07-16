@@ -233,7 +233,6 @@ AUTOLABEL/
 | `pipelines/semantic.py` | Semantic map per stuff class. |
 | `pipelines/panoptic.py` | Combines stuff + things into panoptic layers. |
 | `pipelines/categories.py` | Parses prompts → categories with ids. |
-| `pipelines/class_roles.py` | Heuristics (person, vehicle, sky). |
 | `pipelines/prompts.py` | Class name normalization. |
 | `pipelines/detection_prompts.py` | Florence prompt construction. |
 | `pipelines/io.py` | Image I/O for pipelines. |

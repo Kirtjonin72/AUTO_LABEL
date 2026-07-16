@@ -124,13 +124,6 @@ class BackendProcessManager {
 
     if (managed || force) {
       await _killBackendPortListener();
-      if (Platform.isWindows) {
-        await Process.run(
-          'taskkill',
-          ['/IM', 'autolabel_backend.exe', '/F', '/T'],
-          runInShell: true,
-        );
-      }
     }
 
     await _logSink?.flush();
@@ -167,11 +160,6 @@ class BackendProcessManager {
           '-State Listen -ErrorAction SilentlyContinue | '
           'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
         ],
-        runInShell: true,
-      );
-      Process.runSync(
-        'taskkill',
-        ['/IM', 'autolabel_backend.exe', '/F', '/T'],
         runInShell: true,
       );
     }

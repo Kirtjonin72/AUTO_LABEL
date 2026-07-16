@@ -288,7 +288,6 @@ Main `AppStateProvider` responsibilities:
 | `voc.py` | Pascal VOC XML |
 | `semantic_png.py` | Indexed PNG + preview |
 | `rle.py` | RLE JSON |
-| `binary_masks.py` | Per-instance binary PNG |
 | `panoptic_coco.py` | Panoptic COCO |
 | `raster.py` | Rasterize polygons ↔ masks (brush/eraser) |
 

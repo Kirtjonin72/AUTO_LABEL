@@ -1,12 +1,27 @@
 $ErrorActionPreference = "Stop"
 
-$Python = "C:\Users\Miguel\AppData\Local\Programs\Python\Python312\python.exe"
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $PSScriptRoot ".venv"
 $Activate = Join-Path $Venv "Scripts\Activate.ps1"
 
-if (-not (Test-Path $Python)) {
-    throw "Python 3.12 no encontrado en: $Python"
+$Python = $null
+if (Get-Command py -ErrorAction SilentlyContinue) {
+    $Python = (& py -3.12 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1).Trim()
+}
+if (-not $Python -or -not (Test-Path $Python)) {
+    foreach ($candidate in @("python", "python3")) {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if ($cmd) {
+            $version = (& $cmd.Source -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null).Trim()
+            if ($version -eq "3.12") {
+                $Python = $cmd.Source
+                break
+            }
+        }
+    }
+}
+if (-not $Python -or -not (Test-Path $Python)) {
+    throw "Python 3.12 not found. Install from https://www.python.org/downloads/ or ensure 'py -3.12' works."
 }
 
 Write-Host "Creando venv en $Venv ..."
