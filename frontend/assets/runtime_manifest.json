@@ -8,8 +8,9 @@
                                         "min_driver_version":  525,
                                         "filename":  "autolabel-runtime-cuda-cu126-0.1.0.zip",
                                         "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cuda-cu126-0.1.0.zip",
-                                        "sha256":  "36932ff4187a63181e4beb9aad5015a083f4ad9b67f747d233884a09efa20296",
-                                        "size_bytes":  2872408616,
+                                        "sha256":  "792c3f3a1b7901641860ae7ab3f7bdfe2ba3519451c2c7ec7dd549d218613e3e",
+                                        "executable_sha256":  "fe96f24a1cd6f79a8c36cfd143852f66405478b063aae786e145c304ec7572a9",
+                                        "size_bytes":  2820397060,
                                         "part_filenames":  [
                                                                "autolabel-runtime-cuda-cu126-0.1.0.part1",
                                                                "autolabel-runtime-cuda-cu126-0.1.0.part2"
@@ -22,8 +23,9 @@
                                  "min_driver_version":  0,
                                  "filename":  "autolabel-runtime-cpu-0.1.0.zip",
                                  "url":  "https://github.com/Kirtjonin72/AUTOLABEL-runtimes/releases/download/v0.1.0/autolabel-runtime-cpu-0.1.0.zip",
-                                 "sha256":  "06bf31433ebe4e1e767d6ae40bcd0c291be6c51b5eae4880a9b258a4b8b765fd",
-                                 "size_bytes":  297937283
+                                 "sha256":  "eeb169d0d8fbb000351178fd46c6742e48be86b83feda740938cf363874e74a7",
+                                 "executable_sha256":  "3b885003cbe418d73897a4e0569926a3acbb23323b46cdef58f7f98a6132b2f3",
+                                 "size_bytes":  292987072
                              }
                  }
 }

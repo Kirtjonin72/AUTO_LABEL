@@ -175,9 +175,9 @@ abstract final class EditorTheme {
         ),
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
-        menuStyle: MenuStyle(
+        menuStyle: const MenuStyle(
           backgroundColor: WidgetStatePropertyAll(panelElev),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
         ),
         textStyle: uiText(color: text, fontSize: 15),
       ),
@@ -234,7 +234,7 @@ abstract final class EditorTheme {
         ),
         textStyle: uiText(color: text, fontSize: 15),
       ),
-      menuTheme: MenuThemeData(
+      menuTheme: const MenuThemeData(
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(panelElev),
           surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),

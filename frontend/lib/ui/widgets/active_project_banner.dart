@@ -12,7 +12,10 @@ class ActiveProjectBanner extends StatelessWidget {
     final modeLabel = AppConstants.pipelineModeLabel(project.pipelineMode);
 
     return Card(
-      color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
+      color: Theme.of(context)
+          .colorScheme
+          .primaryContainer
+          .withValues(alpha: 0.35),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(

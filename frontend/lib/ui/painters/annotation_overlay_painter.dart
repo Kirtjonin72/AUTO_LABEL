@@ -96,8 +96,7 @@ class AnnotationOverlayPainter extends CustomPainter {
     }
 
     if (renderMode == EditorAnnotationMode.segmentation) {
-      final scaleX =
-          imageSize.width > 0 ? size.width / imageSize.width : 1.0;
+      final scaleX = imageSize.width > 0 ? size.width / imageSize.width : 1.0;
       final scaleY =
           imageSize.height > 0 ? size.height / imageSize.height : 1.0;
       final pathsByCategory = <int, List<Path>>{};
@@ -144,8 +143,9 @@ class AnnotationOverlayPainter extends CustomPainter {
 
     if (renderMode == EditorAnnotationMode.segmentation &&
         activeStroke.isNotEmpty) {
-      final points =
-          activeStroke.map((point) => _toDisplay(point, size)).toList(growable: false);
+      final points = activeStroke
+          .map((point) => _toDisplay(point, size))
+          .toList(growable: false);
       if (activeStrokeIsEraser) {
         BrushStrokePainter.paintEraserCutout(
           canvas,

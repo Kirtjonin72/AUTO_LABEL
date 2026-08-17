@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,10 +11,35 @@ if TYPE_CHECKING:
     from backend.services.project_service import ProjectService
 
 
+class GlobalJobGuard:
+    """Serialize resource-intensive jobs across all WebSocket clients."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active_job: str | None = None
+
+    @property
+    def active_job(self) -> str | None:
+        with self._lock:
+            return self._active_job
+
+    def try_acquire(self, job_name: str) -> bool:
+        with self._lock:
+            if self._active_job is not None:
+                return False
+            self._active_job = job_name
+            return True
+
+    def release(self, job_name: str) -> None:
+        with self._lock:
+            if self._active_job == job_name:
+                self._active_job = None
+
+
 class ServiceContainer:
     """Lazy service graph so /health and project listing avoid importing torch."""
 
-    __slots__ = ("_factory", "_pipeline", "_agent", "_annotations", "_projects")
+    __slots__ = ("_factory", "_pipeline", "_agent", "_annotations", "_projects", "job_guard")
 
     def __init__(self) -> None:
         self._factory: AIEngineFactory | None = None
@@ -21,6 +47,7 @@ class ServiceContainer:
         self._agent: GlobalMiningAgent | None = None
         self._annotations: AnnotationService | None = None
         self._projects: ProjectService | None = None
+        self.job_guard = GlobalJobGuard()
 
     @property
     def projects(self) -> ProjectService:

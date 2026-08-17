@@ -1,17 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal
 
+from backend.utils.path_safety import paths_equal
+
 PipelineMode = Literal["detection", "instance", "semantic", "panoptic"]
-
-
-def _same_path(left: str, right: str) -> bool:
-    try:
-        return Path(left).resolve() == Path(right).resolve()
-    except OSError:
-        return left.rstrip("\\/") == right.rstrip("\\/")
 
 
 @dataclass
@@ -52,7 +46,14 @@ class PipelineRequest:
 
         in_place = bool(
             project_id
-            or (folder_path and _same_path(str(folder_path), output_dir))
+            or (
+                folder_path
+                and paths_equal(
+                    str(folder_path),
+                    output_dir,
+                    compare_text_on_error=True,
+                )
+            )
         )
 
         max_images_raw = payload.get("max_images")

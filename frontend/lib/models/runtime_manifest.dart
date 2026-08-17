@@ -7,6 +7,7 @@ class RuntimePackageInfo {
     required this.filename,
     required this.url,
     required this.sha256,
+    required this.executableSha256,
     required this.sizeBytes,
     this.partFilenames = const [],
   });
@@ -18,6 +19,7 @@ class RuntimePackageInfo {
   final String filename;
   final String url;
   final String sha256;
+  final String executableSha256;
   final int sizeBytes;
   final List<String> partFilenames;
 
@@ -36,6 +38,8 @@ class RuntimePackageInfo {
       filename: json['filename'] as String? ?? '',
       url: json['url'] as String? ?? '',
       sha256: (json['sha256'] as String? ?? '').toLowerCase(),
+      executableSha256:
+          (json['executable_sha256'] as String? ?? '').toLowerCase(),
       sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       partFilenames: parts,
     );
@@ -74,6 +78,7 @@ class InstalledRuntimeInfo {
     required this.folder,
     required this.version,
     required this.sha256,
+    required this.executableSha256,
     required this.device,
   });
 
@@ -81,6 +86,7 @@ class InstalledRuntimeInfo {
   final String folder;
   final String version;
   final String sha256;
+  final String executableSha256;
   final String device;
 
   factory InstalledRuntimeInfo.fromJson(Map<String, dynamic> json) {
@@ -89,6 +95,8 @@ class InstalledRuntimeInfo {
       folder: json['folder'] as String? ?? '',
       version: json['version'] as String? ?? '',
       sha256: (json['sha256'] as String? ?? '').toLowerCase(),
+      executableSha256:
+          (json['executable_sha256'] as String? ?? '').toLowerCase(),
       device: json['device'] as String? ?? 'cpu',
     );
   }
@@ -98,6 +106,7 @@ class InstalledRuntimeInfo {
         'folder': folder,
         'version': version,
         'sha256': sha256,
+        'executable_sha256': executableSha256,
         'device': device,
       };
 }

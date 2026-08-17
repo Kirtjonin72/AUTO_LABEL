@@ -1,22 +1,28 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:autolabel/core/constants.dart';
 import 'package:autolabel/core/project_paths.dart';
+import 'package:autolabel/services/local_backend_auth.dart';
+import 'package:autolabel/services/runtime_bootstrap_service.dart';
 import 'package:path/path.dart' as p;
 
 class BackendProcessManager {
+  BackendProcessManager({String? backendToken})
+      : _backendToken = backendToken ?? LocalBackendAuth.token;
+
+  static const _tokenHeader = 'X-Autolabel-Token';
+  final String _backendToken;
   Process? _process;
   String? _projectRoot;
   IOSink? _logSink;
   bool _managedBackend = false;
 
   Future<bool> isHealthy() async {
-    final client = HttpClient();
+    final client = _healthClient();
     try {
-      final request = await client.getUrl(Uri.parse(AppConstants.healthUrl));
-      final response = await request.close();
-      return response.statusCode == 200;
+      return await _requestVerifiedHealth(client);
     } catch (_) {
       return false;
     } finally {
@@ -37,12 +43,29 @@ class BackendProcessManager {
 
     _projectRoot = ProjectPaths.projectRoot();
     final release = ProjectPaths.isReleaseInstall(_projectRoot!);
-    final bundledBackend = ProjectPaths.bundledBackendExecutable(_projectRoot!);
+    String? bundledBackend;
 
     if (release) {
+      if (ProjectPaths.isThinReleaseInstall(_projectRoot!)) {
+        final runtimeBootstrap = RuntimeBootstrapService();
+        final manifest = await runtimeBootstrap.loadManifest();
+        bundledBackend =
+            await runtimeBootstrap.requireValidInstalledRuntime(manifest);
+      } else {
+        final executableName = Platform.isWindows
+            ? '${ProjectPaths.bundledBackendExeName}.exe'
+            : ProjectPaths.bundledBackendExeName;
+        final embedded = p.join(
+          _projectRoot!,
+          ProjectPaths.bundledBackendDirName,
+          executableName,
+        );
+        bundledBackend = File(embedded).existsSync() ? embedded : null;
+      }
       if (bundledBackend == null) {
         throw StateError(
-          'Setup is not complete. Restart AUTOLABEL to try again.',
+          'Runtime integrity validation failed. Restart AUTOLABEL to reinstall '
+          'the runtime, or reinstall this release.',
         );
       }
     } else {
@@ -65,6 +88,7 @@ class BackendProcessManager {
 
     final env = Map<String, String>.from(Platform.environment);
     env['AUTOLABEL_INSTALL_ROOT'] = _projectRoot!;
+    env['AUTOLABEL_BACKEND_TOKEN'] = _backendToken;
     env['PYTHONPATH'] = _projectRoot!;
 
     if (release && bundledBackend != null) {
@@ -100,7 +124,8 @@ class BackendProcessManager {
     );
 
     _managedBackend = true;
-    final timeout = release ? const Duration(seconds: 180) : const Duration(seconds: 90);
+    final timeout =
+        release ? const Duration(seconds: 180) : const Duration(seconds: 90);
     await _waitForHealth(timeout: timeout);
   }
 
@@ -157,8 +182,8 @@ class BackendProcessManager {
           '-NoProfile',
           '-Command',
           "Get-NetTCPConnection -LocalPort ${AppConstants.backendPort} "
-          '-State Listen -ErrorAction SilentlyContinue | '
-          'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
+              '-State Listen -ErrorAction SilentlyContinue | '
+              'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
         ],
         runInShell: true,
       );
@@ -178,8 +203,8 @@ class BackendProcessManager {
         '-NoProfile',
         '-Command',
         "Get-NetTCPConnection -LocalPort ${AppConstants.backendPort} "
-        '-State Listen -ErrorAction SilentlyContinue | '
-        'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
+            '-State Listen -ErrorAction SilentlyContinue | '
+            'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
       ],
       runInShell: true,
     );
@@ -197,7 +222,7 @@ class BackendProcessManager {
   Future<void> _waitForHealth({
     Duration timeout = const Duration(seconds: 90),
   }) async {
-    final client = HttpClient();
+    final client = _healthClient();
     final deadline = DateTime.now().add(timeout);
     final process = _process;
     var delayMs = 50;
@@ -207,12 +232,9 @@ class BackendProcessManager {
         try {
           final exitCode = await process.exitCode.timeout(Duration.zero);
           client.close(force: true);
-          final logPath = _projectRoot == null
-              ? 'backend/logs/backend.log'
-              : ProjectPaths.userFacingLogHint(_projectRoot!);
           throw StateError(
             'Backend exited before it was ready (code $exitCode). '
-            'Check $logPath for details.',
+            'Check ${_backendLogHint()} for details.',
           );
         } on TimeoutException {
           // Backend process is still starting.
@@ -220,26 +242,51 @@ class BackendProcessManager {
       }
 
       try {
-        final request = await client.getUrl(Uri.parse(AppConstants.healthUrl));
-        final response = await request.close();
-        if (response.statusCode == 200) {
+        if (await _requestVerifiedHealth(client)) {
           client.close(force: true);
           return;
         }
       } catch (_) {
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
-        if (delayMs < 200) {
-          delayMs += 25;
-        }
+        // The backend may not have bound its socket yet.
+      }
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
+      if (delayMs < 200) {
+        delayMs += 25;
       }
     }
 
     client.close(force: true);
-    final logPath = _projectRoot == null
-        ? 'backend/logs/backend.log'
-        : ProjectPaths.userFacingLogHint(_projectRoot!);
     throw TimeoutException(
-      'AUTOLABEL did not start in time. Check $logPath for details.',
+      'AUTOLABEL did not start in time. '
+      'Check ${_backendLogHint()} for details.',
     );
+  }
+
+  String _backendLogHint() {
+    final projectRoot = _projectRoot;
+    return projectRoot == null
+        ? 'backend/logs/backend.log'
+        : ProjectPaths.userFacingLogHint(projectRoot);
+  }
+
+  HttpClient _healthClient() {
+    return HttpClient()..findProxy = (_) => 'DIRECT';
+  }
+
+  Future<bool> _requestVerifiedHealth(HttpClient client) async {
+    final challenge = LocalBackendAuth.nextHealthChallenge();
+    final healthUri = Uri.parse(AppConstants.healthUrl).replace(
+      queryParameters: {'challenge': challenge},
+    );
+    final request = await client.getUrl(healthUri);
+    request.headers.set(_tokenHeader, _backendToken);
+    final response = await request.close();
+    final body = await utf8.decoder.bind(response).join();
+    return response.statusCode == HttpStatus.ok &&
+        LocalBackendAuth.verifiesHealthResponse(
+          body: body,
+          token: _backendToken,
+          challenge: challenge,
+        );
   }
 }

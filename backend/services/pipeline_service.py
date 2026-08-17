@@ -11,9 +11,11 @@ from backend.ai.factory import AIEngineFactory
 from backend.export.coco_builder import CocoBuilder
 from backend.export.dispatcher import export_dataset
 from backend.pipelines.detection import run_detection_pipeline
-from backend.pipelines.instance import run_instance_pipeline
 from backend.pipelines.panoptic import run_panoptic_pipeline
-from backend.pipelines.semantic import run_semantic_pipeline
+from backend.pipelines.prompt_segmentation import (
+    run_instance_pipeline,
+    run_semantic_pipeline,
+)
 from backend.pipelines.categories import (
     panoptic_info_for_request,
     prepare_pipeline_categories,
@@ -210,6 +212,23 @@ class PipelineService:
                 )
                 return
             yield {"type": "error", "message": "No input images found"}
+            return
+
+        try:
+            await run_in_ai_thread(
+                self._factory.preload_labeling_models,
+                request.pipeline_mode,
+            )
+        except Exception as exc:
+            logger.exception("Could not preload labeling models")
+            try:
+                await asyncio.to_thread(self._factory.release_labeling_memory)
+            except Exception:
+                logger.exception("VRAM release failed after model preload error")
+            yield {
+                "type": "error",
+                "message": f"Could not load required labeling models: {exc}",
+            }
             return
 
         total = len(items)

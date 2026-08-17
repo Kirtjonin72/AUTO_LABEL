@@ -19,7 +19,8 @@ class _LicensesScreenState extends State<LicensesScreen> {
   }
 
   Future<void> _load() async {
-    final notices = await rootBundle.loadString('assets/licenses/THIRD_PARTY_NOTICES.md');
+    final notices =
+        await rootBundle.loadString('assets/licenses/THIRD_PARTY_NOTICES.md');
     final sam = await rootBundle.loadString('assets/licenses/SAM-LICENSE.txt');
     if (!mounted) {
       return;
@@ -50,11 +51,14 @@ class _LicensesScreenState extends State<LicensesScreen> {
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 20),
-          SelectableText(_notices, style: Theme.of(context).textTheme.bodySmall),
+          SelectableText(_notices,
+              style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 24),
-          Text('SAM License (full text)', style: Theme.of(context).textTheme.titleMedium),
+          Text('SAM License (full text)',
+              style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          SelectableText(_samLicense, style: Theme.of(context).textTheme.bodySmall),
+          SelectableText(_samLicense,
+              style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );

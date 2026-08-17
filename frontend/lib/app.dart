@@ -1,7 +1,7 @@
-/// Root widget for AUTOLABEL.
-///
-/// Creates the global [AppStateProvider] (state + backend), applies the dark
-/// editor theme, and shows [HomeScreen]. Shuts down the backend on dispose.
+// Root widget for AUTOLABEL.
+//
+// Creates the global AppStateProvider (state + backend), applies the dark
+// editor theme, and shows HomeScreen. Shuts down the backend on dispose.
 import 'dart:async';
 import 'dart:io';
 
@@ -18,7 +18,8 @@ class AutolabelApp extends StatefulWidget {
   State<AutolabelApp> createState() => _AutolabelAppState();
 }
 
-class _AutolabelAppState extends State<AutolabelApp> with WidgetsBindingObserver {
+class _AutolabelAppState extends State<AutolabelApp>
+    with WidgetsBindingObserver {
   late final AppStateProvider _provider;
   bool _shutdownStarted = false;
 

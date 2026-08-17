@@ -23,8 +23,7 @@ class EditorSamModelSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppStateProvider>();
 
-    String modelLabel(String id) =>
-        '${AppConstants.segmentationModelLabel(id)}'
+    String modelLabel(String id) => '${AppConstants.segmentationModelLabel(id)}'
         '${modelDropdownSuffix(state, id)}';
 
     return Column(

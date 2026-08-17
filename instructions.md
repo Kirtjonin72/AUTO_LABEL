@@ -30,13 +30,13 @@ Local AI runs in VRAM with **FP16** where supported:
 
 | Model | Checkpoints | Pipeline prompting | Editor (click) |
 |-------|-------------|-------------------|----------------|
-| **SAM 2.1** Tiny / Small / Base+ / Large | Auto-download from Meta URLs on first use | Florence-2 boxes → SAM masks; semantic/panoptic via auto-masks + Florence | Point prompts |
-| **SAM 3.1** | Auto-download from Hugging Face on first use (`checkpoints/sam3.1_multiplex.pt`) | Direct **text prompts** for instance, semantic, and panoptic | **Not available** — Create/pipeline only |
+| **SAM 2.1** Tiny / Small / Base+ / Large | Explicit install from Models workspace | Florence-2 boxes → SAM masks; semantic/panoptic via auto-masks + Florence | Point prompts |
+| **SAM 3.1** | Explicit install from Models workspace (`checkpoints/sam3.1_multiplex.pt`) | Direct **text prompts** for instance, semantic, and panoptic | **Not available** — Create/pipeline only |
 | **None** | — | Detection only (Florence-2 boxes) | — |
 
 **Default recommendation:** `sam2-small` — works out of the box without Hugging Face or a bundled SAM 3 checkpoint.
 
-**SAM 3.1 note:** End users do not need a bundled checkpoint. Weights download on first use when SAM 3.1 is selected (same as SAM 2 / Florence / CLIP). `HF_TOKEN` is only needed on a dev machine if you run `download_sam3_checkpoint.py` manually for local testing.
+**SAM 3.1 note:** End users do not need a bundled checkpoint. Models are installed explicitly from the **Models** workspace; labeling does not silently download a missing model. `HF_TOKEN` is only needed where the selected Hugging Face resource requires it or when a developer runs `download_sam3_checkpoint.py`.
 
 **Dynamic lazy loading:** Models occupy 0 MB VRAM until requested. Changing engine config offloads the previous model (`del model`, `torch.cuda.empty_cache()`) before loading the next.
 
@@ -44,7 +44,8 @@ Local AI runs in VRAM with **FP16** where supported:
 
 ### MODEL LICENSES & THIRD-PARTY NOTICES
 
-Read in app: **Tools → Legal & notices → Licenses & third-party notices**.
+Read in app: **Legal → Licenses & third-party notices**. The separate
+**Tools** workspace is currently only a placeholder for future utilities.
 
 | Component | License | Notes |
 |-----------|---------|-------|
@@ -62,7 +63,7 @@ Full notices: [`licenses/THIRD_PARTY_NOTICES.md`](licenses/THIRD_PARTY_NOTICES.m
 ```
 Flutter Desktop (Provider state)
     │
-    ├── BackendProcessManager ── spawns backend/.venv python main.py
+    ├── BackendProcessManager ── spawns backend/.venv python -m backend.main
     │                              health: GET /health
     │                              logs: backend/logs/backend.log
     │
@@ -73,7 +74,8 @@ Flutter Desktop (Provider state)
             run_agent / run_pipeline (streaming progress events)
 ```
 
-**Backend version:** FastAPI app `0.4.0` — `/health`, `/`, WebSocket `/ws`.
+**Backend version:** FastAPI app `0.4.0` — `/`, protected `/health`, protected
+mining-contact settings, and protected WebSocket `/ws`.
 
 **Four workspaces** (NavigationRail):
 
@@ -90,12 +92,12 @@ Flutter Desktop (Provider state)
 
 ### CONFIGURATION (`.env`)
 
-Place `.env` at the repo root. Loaded by `backend/config.py` via `python-dotenv`.
-
 Place `.env` at the repo root. Per-user mining contact is stored in `user_data/.env` (written by the app). Both are loaded by `backend/config.py` via `python-dotenv` (user file overrides root).
 
 | Variable | Default / example | Purpose |
 |----------|-------------------|---------|
+| `AUTOLABEL_BACKEND_TOKEN` | generated per Flutter launch | Required local API token. For manual two-terminal development, set the same non-empty value before starting Python and Flutter; do not persist a production token. |
+| `WEBSOCKET_MAX_MESSAGE_BYTES` | `1048576` | Maximum UTF-8 WebSocket message size; clamped to at least 1 KiB |
 | `HF_TOKEN` | — | SAM 3.1 bundling; Hugging Face dataset sources |
 | `APP_CONTACT_EMAIL` | — | **Required for Wikimedia web download** — contact email in HTTP User-Agent (set in UI → `user_data/.env`) |
 | `MINING_ENABLE_OPENVERSE` | `false` | Enable Openverse source (optional; avoid shared OAuth across clients) |
@@ -116,6 +118,7 @@ Place `.env` at the repo root. Per-user mining contact is stored in `user_data/.
 | `MINING_TURBO_BATCH_MULTIPLIER` | `5` | Candidate multiplier when Fast download is enabled |
 | `MINING_DOWNLOAD_WORKERS` | `8` | Parallel download workers (non-Wikimedia sources) |
 | `MINING_DOWNLOAD_TIMEOUT` | `20` | Per-download timeout (seconds) |
+| `MINING_MAX_DOWNLOAD_BYTES` | `52428800` | Maximum bytes accepted for one remote image (50 MiB; minimum 1 KiB) |
 | `RETRIEVAL_BATCH_MULTIPLIER` | `3` | Candidate batch sizing vs target N |
 | `MINING_LOCAL_DIRS` | — | Comma/semicolon local image roots |
 | `HF_MINING_DATASETS` | — | e.g. `cifar100,food101` |
@@ -315,6 +318,21 @@ dataset_folder/
 
 ### WEBSOCKET API REFERENCE
 
+All HTTP health/settings calls and WebSocket upgrades must include
+`X-Autolabel-Token` with the current per-launch token. Flutter generates 32
+secure random bytes once per process and passes the encoded token to the
+backend. When Flutter starts with a non-empty `AUTOLABEL_BACKEND_TOKEN` in
+`Platform.environment`, it reuses the trimmed value so a manually started
+backend can share it. The backend binds to `127.0.0.1`; browser WebSocket
+origins, when present, must also be loopback.
+
+Every WebSocket request uses:
+`{"request_id":"<random-id>","command":"<name>","payload":{...}}`. Every
+direct response and every event in a streaming response echoes the same
+`request_id`. Errors use a stable envelope:
+`{"type":"error","code":"...","message":"...","request_id":"..."}`.
+Malformed envelopes are rejected instead of being dispatched.
+
 **Persistent editor socket** (Flutter serializes requests — one in-flight RPC):
 
 | Command | Purpose |
@@ -349,6 +367,16 @@ dataset_folder/
 | `run_pipeline` | `pipeline_progress`, `pipeline_result`, `error` | ~2 hr |
 
 **Payload conventions:** Flutter sends **local file path strings**; Python reads with OpenCV. Segmentation coordinates: flat JSON `[x1, y1, x2, y2, …]` normalized or pixel per handler.
+
+**Path and resource safety:** project IDs must be 12 lowercase hexadecimal
+characters; request file names must be basenames; and canonical joined paths
+must remain below their allowed root after symlink resolution. Remote downloads
+allow HTTP(S) only, reject credentials and non-public DNS results, revalidate
+each redirect (maximum 10), stream with byte/time limits, and delete partial
+files after failure. Dataset responses return at most 500 entries. Brush masks
+are limited to 32,768 pixels per dimension and 100,000,000 total pixels.
+`GlobalJobGuard` permits only one resource-intensive agent, pipeline, or model
+download at a time and returns `JOB_BUSY` to competing jobs.
 
 ---
 
@@ -409,7 +437,7 @@ The app was built greenfield in phases:
 | Projects | `projects_workspace.dart`, `create_project_dialog.dart`, `project_settings_dialog.dart` |
 | Editor | `easy_label_editor.dart`, `grid_explorer_page.dart`, `label_canvas.dart`, annotation painters |
 | Shared UI | `label_with_info_row.dart`, `prompt_field.dart`, `pipeline_prompt_fields.dart`, `info_callout.dart`, `export_labels_button.dart` |
-| Tools | `tools_workspace.dart`, `licenses_screen.dart` |
+| Tools / Legal | `tools_workspace.dart` (placeholder), `legal_workspace.dart`, `licenses_screen.dart` |
 
 ---
 
@@ -417,25 +445,38 @@ The app was built greenfield in phases:
 
 **Backend:**
 ```powershell
-cd backend
-powershell -ExecutionPolicy Bypass -File setup_env.ps1
-. .\.venv\Scripts\Activate.ps1
-python main.py
+# One-time setup, from the repository root
+powershell -ExecutionPolicy Bypass -File backend\setup_env.ps1
+
+# Terminal 1
+$env:AUTOLABEL_BACKEND_TOKEN = "replace-with-a-long-random-development-token"
+. .\backend\.venv\Scripts\Activate.ps1
+python -m backend.main
 ```
 
-**Frontend (recommended):**
+**Frontend, automatic backend (recommended):**
 ```powershell
 cd frontend
 powershell -ExecutionPolicy Bypass -File run_windows.ps1
 ```
 `run_windows.ps1` kills stale `autolabel` / port 8765 listeners, then `flutter run -d windows`.
 
+**Frontend with the manually started backend (Terminal 2):**
+```powershell
+cd frontend
+$env:AUTOLABEL_BACKEND_TOKEN = "replace-with-a-long-random-development-token"
+flutter run -d windows
+```
+The token must exactly match after trimming. Without the variable, Flutter
+securely generates a different per-launch token and will not authenticate to
+the manually started backend.
+
 **Other scripts:** `frontend/install_flutter.ps1`, `frontend/flutter.ps1`, `frontend/enable_developer_mode.ps1`.
 
 **Checkpoints:**
-- **All models (SAM 2.1, SAM 3.1, Florence-2, CLIP):** auto-download to `checkpoints/` on first use when selected in Create or the Editor — **never bundled in the installer**
+- **All models (SAM 2.1, SAM 3.1, Florence-2, CLIP):** installed explicitly from the Models workspace into `checkpoints/`; never bundled in the installer
 
-**After Python changes:** restart backend (close/reopen app, or restart `python main.py`). Flutter **hot reload does not** reload Python. Use hot **restart** (`R`) after Dart structural changes.
+**After Python changes:** restart backend (close/reopen app, or restart `python -m backend.main` with the shared token). Flutter **hot reload does not** reload Python. Use hot **restart** (`R`) after Dart structural changes.
 
 **Logs:** `backend/logs/backend.log`, `backend/logs/crash.log`
 
@@ -448,7 +489,7 @@ powershell -ExecutionPolicy Bypass -File run_windows.ps1
 **Before building:**
 1. Remove personal paths from UI strings (no dev machine paths in hints).
 2. Ensure repo root `.env` is **not** copied (build scripts denylist it).
-3. **Do not bundle model weights** (SAM, Florence, CLIP, etc.). Clients download them on first use when selecting a model in Create or the Editor. The audit fails if `.pt` / `.bin` / `.safetensors` files appear in staging.
+3. **Do not bundle model weights** (SAM, Florence, CLIP, etc.). Clients install them from the Models workspace. The audit fails if `.pt` / `.bin` / `.safetensors` files appear in staging.
 4. **Do not bundle the AI engine in the thin installer** — audit fails if `autolabel_backend/` is present unless you pass `-FullBundle` (QA only).
 
 **Windows (on your dev PC):**
@@ -498,7 +539,20 @@ powershell -ExecutionPolicy Bypass -File scripts\audit_release.ps1
   CLIENT_README.txt
 ```
 
-**Models (not in installer):** Downloaded on first use into `%LOCALAPPDATA%\AUTOLABEL\checkpoints\` when the user picks a model in Create or the Editor.
+**Runtime integrity:** each runtime manifest contains both the archive SHA-256
+and the backend executable SHA-256. Flutter validates the archive before
+extraction, rejects unsafe runtime folder names and paths outside the canonical
+runtime root, validates the executable after extraction, stores both hashes in
+installation metadata, and recomputes the executable hash before every launch.
+
+**Dependency constraints:** development targets Python 3.12. Direct Python
+dependencies are pinned in `backend/requirements.txt` and
+`backend/requirements-dev.txt`, with the verified compatible set repeated in
+`backend/constraints.txt`. PyTorch/torchvision and `triton-windows` are
+platform/runtime-specific and intentionally remain outside that constraints
+file.
+
+**Models (not in installer):** Installed explicitly into `%LOCALAPPDATA%\AUTOLABEL\checkpoints\` from the Models workspace.
 
 **SmartScreen:** Unsigned installers show "Windows protected your PC" — use More info → Run anyway, or sign with Authenticode when available.
 
@@ -515,8 +569,21 @@ powershell -ExecutionPolicy Bypass -File scripts\audit_release.ps1
 | `detection_model` dropdown | Not exposed (fixed Florence-2 base) |
 | SAM 3.1 in editor point-click | Create/pipeline only |
 | Video → frames UI | Backend only |
-| Automated test suite | No Flutter tests; no pytest suite in requirements |
-| Legacy `video_to_coco.py` / `coco_to_yolo.py` | Not in repo; logic lives in `backend/export/` and pipelines |
+| Automated tests | Pytest security/refactor tests and Flutter service/runtime tests are present; heavy model inference remains manual |
+| Legacy `video_to_coco.py` / `coco_to_yolo.py` | Not active modules; equivalent logic lives in `backend/export/` and pipelines |
+
+Helper modules were consolidated back into their parent files: image
+reconciliation lives in `services/annotation_service.py`, retrieval
+orchestration in `services/agent_service.py`, the instance/semantic pipelines
+with their shared loop in `pipelines/prompt_segmentation.py`, local auth in
+`server/app.py`, bootstrap coordination in `providers/app_state_provider.dart`,
+and stream correlation in `services/websocket_service.dart`. Coverage includes
+local auth/envelopes, safe paths and project storage, SSRF/download/job limits,
+extracted helpers, runtime integrity, and Flutter auth/stream behavior.
+
+A repository-wide reference/import review found no dead Python or Dart source
+modules and no dead Flutter platform files. No source or platform files were
+removed.
 
 ---
 

@@ -6,13 +6,13 @@ class ControlsReference extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    return const Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SectionCard(
           title: 'Editor shortcuts',
           child: Column(
-            children: const [
+            children: [
               _ShortcutItem(
                 keys: ['1', '9'],
                 range: true,
@@ -50,11 +50,11 @@ class ControlsReference extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: 12),
         _SectionCard(
           title: 'Editor canvas',
           child: Column(
-            children: const [
+            children: [
               _GuideLine(
                 label: 'SAM',
                 detail: 'Click to segment with the active class.',

@@ -1,6 +1,6 @@
-/// Main screen: navigation rail + active workspace.
-///
-/// Each [AppWorkspace] tab renders a different workspace (Projects, Create, …).
+// Main screen: navigation rail + active workspace.
+//
+// Each AppWorkspace tab renders a different workspace (Projects, Create, …).
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/workspaces/controls_workspace.dart';
@@ -29,7 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _selectWorkspace(BuildContext context, AppStateProvider state, int index) {
+  void _selectWorkspace(
+      BuildContext context, AppStateProvider state, int index) {
     final workspace = AppWorkspace.values[index];
     if (workspace == AppWorkspace.editor && state.isEditorBlocked) {
       return;
@@ -82,12 +83,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(
                           'First-time setup may take a few minutes. Please keep the app open.',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurface
-                                    .withValues(alpha: 0.65),
-                              ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface
+                                        .withValues(alpha: 0.65),
+                                  ),
                         ),
                       ],
                     ],
@@ -150,7 +152,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: switch (state.workspace) {
                     AppWorkspace.projects => const ProjectsWorkspace(),
-                    AppWorkspace.createDataset => const CreateDatasetWorkspace(),
+                    AppWorkspace.createDataset =>
+                      const CreateDatasetWorkspace(),
                     AppWorkspace.editor => const EditorWorkspace(),
                     AppWorkspace.models => const ModelsWorkspace(),
                     AppWorkspace.tools => const ToolsWorkspace(),

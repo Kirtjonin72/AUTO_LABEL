@@ -25,6 +25,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _error(code: str, message: str) -> dict[str, Any]:
+    return {"type": "error", "code": code, "message": message}
+
+
+def _correlate(event: dict[str, Any], request_id: str) -> dict[str, Any]:
+    return {**event, "request_id": request_id}
+
+
+async def _send_event(
+    websocket: WebSocket,
+    event: dict[str, Any],
+    request_id: str,
+) -> None:
+    await websocket.send_text(json.dumps(_correlate(event, request_id)))
+
+
 async def dispatch_command(
     raw: str,
     services: ServiceContainer,
@@ -33,26 +49,46 @@ async def dispatch_command(
     try:
         message = json.loads(raw)
     except json.JSONDecodeError:
-        return {"type": "error", "message": "Invalid JSON payload"}
+        return _error("INVALID_JSON", "Invalid JSON payload.")
 
+    if not isinstance(message, dict):
+        return _error("INVALID_ENVELOPE", "Invalid command envelope.")
+
+    request_id = message.get("request_id")
     command = message.get("command")
     payload = message.get("payload", {})
+    if (
+        not isinstance(request_id, str)
+        or not request_id.strip()
+        or not isinstance(command, str)
+        or not command
+        or not isinstance(payload, dict)
+    ):
+        response = _error("INVALID_ENVELOPE", "Invalid command envelope.")
+        if isinstance(request_id, str) and request_id:
+            return _correlate(response, request_id)
+        return response
+
+    def correlated(response: dict[str, Any]) -> dict[str, Any]:
+        return _correlate(response, request_id)
 
     if command == "list_models":
         from backend.ai.model_catalog import list_models_status
         from backend.utils.ai_executor import run_in_ai_thread
 
-        return await run_in_ai_thread(list_models_status)
+        return correlated(await run_in_ai_thread(list_models_status))
 
     response = handle_engine_command(command, payload, services)
     if response is not None:
-        return response
+        return correlated(response)
 
     response = handle_project_command(command, payload, services)
     if response is not None:
-        return response
+        return correlated(response)
 
-    if await handle_streaming_command(command, payload, services, websocket):
+    if await handle_streaming_command(
+        command, payload, services, websocket, request_id
+    ):
         return None
 
     response = handle_annotation_command(command, payload, services.annotations)
@@ -67,15 +103,17 @@ async def dispatch_command(
                 image_count=int(response.get("total_images") or 0),
                 has_labels=int(response.get("labeled_count") or 0) > 0,
             )
-        return response
+        return correlated(response)
 
     if command == "sam_point_mask":
-        return await handle_sam_point_mask(payload, services.annotations, services.factory)
+        return correlated(
+            await handle_sam_point_mask(payload, services.annotations, services.factory)
+        )
 
     if command == "preload_sam":
-        return await handle_preload_sam(payload, services.factory)
+        return correlated(await handle_preload_sam(payload, services.factory))
 
-    return {"type": "error", "message": f"Unknown command: {command}"}
+    return correlated(_error("UNKNOWN_COMMAND", "Unknown command."))
 
 
 def handle_engine_command(
@@ -115,8 +153,9 @@ def handle_engine_command(
 
         try:
             result = set_mining_contact(str(payload.get("email") or ""))
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
+        except ValueError:
+            logger.exception("Invalid mining contact")
+            return _error("INVALID_CONTACT", "Enter a valid contact email.")
         return {"type": "mining_contact_updated", **result}
 
     if command == "stop_agent":
@@ -131,24 +170,27 @@ def handle_engine_command(
         from backend.ai.model_catalog import uninstall_model
 
         if services.pipeline_service.is_running() or services.agent.is_running():
-            return {
-                "type": "error",
-                "message": "Cannot uninstall models while labeling or downloading is in progress.",
-            }
+            return _error(
+                "MODEL_BUSY",
+                "Cannot uninstall models while labeling or downloading is in progress.",
+            )
 
         model_id = str(payload.get("model_id") or "").strip()
         if not model_id:
-            return {"type": "error", "message": "model_id is required"}
+            return _error("INVALID_MODEL_ID", "A model ID is required.")
 
         try:
             services.factory.release_labeling_memory()
             uninstall_model(model_id)
-        except FileNotFoundError as exc:
-            return {"type": "error", "message": str(exc)}
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
-        except OSError as exc:
-            return {"type": "error", "message": f"Could not uninstall model: {exc}"}
+        except FileNotFoundError:
+            logger.exception("Model not found during uninstall: %s", model_id)
+            return _error("MODEL_NOT_FOUND", "The selected model is not installed.")
+        except ValueError:
+            logger.exception("Invalid model uninstall request: %s", model_id)
+            return _error("INVALID_MODEL_ID", "The selected model is invalid.")
+        except OSError:
+            logger.exception("Could not uninstall model: %s", model_id)
+            return _error("MODEL_UNINSTALL_FAILED", "Could not uninstall the model.")
 
         return {"type": "model_uninstalled", "model_id": model_id}
 
@@ -174,8 +216,9 @@ def handle_project_command(
                 pipeline_mode=payload.get("pipeline_mode"),
                 annotation_mode=payload.get("annotation_mode"),
             )
-        except (KeyError, ValueError, FileNotFoundError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (KeyError, ValueError, FileNotFoundError):
+            logger.exception("Could not create project")
+            return _error("PROJECT_CREATE_FAILED", "Could not create the project.")
 
     if command == "update_project":
         try:
@@ -189,24 +232,27 @@ def handle_project_command(
             if payload.get("reset_cover"):
                 kwargs["reset_cover"] = True
             return projects.update_project(str(payload["project_id"]), **kwargs)
-        except (KeyError, ValueError, FileNotFoundError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (KeyError, ValueError, FileNotFoundError):
+            logger.exception("Could not update project")
+            return _error("PROJECT_UPDATE_FAILED", "Could not update the project.")
 
     if command == "delete_project":
         try:
             project_id = str(payload["project_id"])
             services.annotations.release_project(project_id, projects)
             return projects.delete_project(project_id)
-        except (FileNotFoundError, OSError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (FileNotFoundError, OSError):
+            logger.exception("Could not delete project")
+            return _error("PROJECT_DELETE_FAILED", "Could not delete the project.")
 
     if command == "close_project":
         try:
             project_id = str(payload["project_id"])
             services.annotations.release_project(project_id, projects)
             return {"type": "project_closed", "project_id": project_id}
-        except (KeyError, FileNotFoundError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (KeyError, FileNotFoundError):
+            logger.exception("Could not close project")
+            return _error("PROJECT_CLOSE_FAILED", "Could not close the project.")
 
     return None
 
@@ -216,44 +262,83 @@ async def handle_streaming_command(
     payload: dict[str, Any],
     services: ServiceContainer,
     websocket: WebSocket,
+    request_id: str,
 ) -> bool:
     """Returns True when the command was handled (response streamed on socket)."""
+    if command not in {"run_pipeline", "run_agent", "download_model"}:
+        return False
+
+    if not services.job_guard.try_acquire(command):
+        await _send_event(
+            websocket,
+            _error("JOB_BUSY", "Another resource-intensive job is already running."),
+            request_id,
+        )
+        return True
+
+    try:
+        await _handle_guarded_streaming_command(
+            command,
+            payload,
+            services,
+            websocket,
+            request_id,
+        )
+    finally:
+        services.job_guard.release(command)
+    return True
+
+
+async def _handle_guarded_streaming_command(
+    command: str,
+    payload: dict[str, Any],
+    services: ServiceContainer,
+    websocket: WebSocket,
+    request_id: str,
+) -> None:
     if command == "run_pipeline":
         try:
             async for event in services.pipeline_service.run(payload):
-                await websocket.send_text(json.dumps(event))
-        except Exception as exc:
+                await _send_event(websocket, event, request_id)
+        except Exception:
             logger.exception("run_pipeline failed")
-            await websocket.send_text(
-                json.dumps({"type": "error", "message": f"Labeling failed: {exc}"})
+            await _send_event(
+                websocket,
+                _error("PIPELINE_FAILED", "Labeling failed."),
+                request_id,
             )
-        return True
+        return
 
     if command == "run_agent":
         try:
             async for event in services.agent.run(payload):
-                await websocket.send_text(json.dumps(event))
-        except Exception as exc:
+                await _send_event(websocket, event, request_id)
+        except Exception:
             logger.exception("run_agent failed")
-            await websocket.send_text(
-                json.dumps({"type": "error", "message": f"Agent crashed: {exc}"})
+            await _send_event(
+                websocket,
+                _error("AGENT_FAILED", "Agent failed."),
+                request_id,
             )
-        return True
+        return
 
     if command == "download_model":
-        await _stream_model_download(payload, websocket)
-        return True
-
-    return False
+        await _stream_model_download(payload, websocket, request_id)
 
 
-async def _stream_model_download(payload: dict[str, Any], websocket: WebSocket) -> None:
+async def _stream_model_download(
+    payload: dict[str, Any],
+    websocket: WebSocket,
+    request_id: str,
+) -> None:
     from backend.ai.model_catalog import download_model
 
     model_id = str(payload.get("model_id") or "").strip()
     if not model_id:
-        await websocket.send_text(
-            json.dumps({"type": "error", "message": "model_id is required"})
+        await _send_event(
+            websocket,
+            _error("INVALID_MODEL_ID", "A model ID is required."),
+            request_id,
         )
         return
 
@@ -276,7 +361,7 @@ async def _stream_model_download(payload: dict[str, Any], websocket: WebSocket) 
             event = await progress_queue.get()
             if event is None:
                 break
-            await websocket.send_text(json.dumps(event))
+            await _send_event(websocket, event, request_id)
 
     pump_task = asyncio.create_task(pump_progress())
 
@@ -285,13 +370,17 @@ async def _stream_model_download(payload: dict[str, Any], websocket: WebSocket) 
 
     try:
         await asyncio.to_thread(_download)
-        await websocket.send_text(
-            json.dumps({"type": "model_download_complete", "model_id": model_id})
+        await _send_event(
+            websocket,
+            {"type": "model_download_complete", "model_id": model_id},
+            request_id,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("download_model failed for %s", model_id)
-        await websocket.send_text(
-            json.dumps({"type": "error", "message": str(exc)})
+        await _send_event(
+            websocket,
+            _error("MODEL_DOWNLOAD_FAILED", "Model download failed."),
+            request_id,
         )
     finally:
         await progress_queue.put(None)
@@ -306,8 +395,9 @@ def handle_annotation_command(
     if command == "load_dataset":
         try:
             return annotations.load_dataset(payload)
-        except FileNotFoundError as exc:
-            return {"type": "error", "message": str(exc)}
+        except FileNotFoundError:
+            logger.exception("Could not load dataset")
+            return _error("DATASET_NOT_FOUND", "The dataset could not be found.")
 
     if command == "get_image_annotations":
         return annotations.get_image_annotations(payload)
@@ -330,26 +420,30 @@ def handle_annotation_command(
     if command == "add_category":
         try:
             return annotations.add_category(payload)
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
+        except ValueError:
+            logger.exception("Could not add category")
+            return _error("INVALID_CATEGORY", "Could not add the category.")
 
     if command == "rename_category":
         try:
             return annotations.rename_category(payload)
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
+        except ValueError:
+            logger.exception("Could not rename category")
+            return _error("INVALID_CATEGORY", "Could not rename the category.")
 
     if command == "set_category_color":
         try:
             return annotations.set_category_color(payload)
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
+        except ValueError:
+            logger.exception("Could not set category color")
+            return _error("INVALID_CATEGORY", "Could not update the category color.")
 
     if command == "delete_category":
         try:
             return annotations.delete_category(payload)
-        except ValueError as exc:
-            return {"type": "error", "message": str(exc)}
+        except ValueError:
+            logger.exception("Could not delete category")
+            return _error("INVALID_CATEGORY", "Could not delete the category.")
 
     if command == "delete_annotation":
         return annotations.delete_annotation(payload)
@@ -361,14 +455,22 @@ def handle_annotation_command(
         # Atomic per-image restore for editor undo/redo stacks.
         try:
             return annotations.restore_image_annotations(payload)
-        except (KeyError, ValueError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (KeyError, ValueError):
+            logger.exception("Could not restore image annotations")
+            return _error(
+                "ANNOTATION_RESTORE_FAILED",
+                "Could not restore the image annotations.",
+            )
 
     if command == "delete_dataset_image":
         try:
             return annotations.delete_dataset_image(payload)
-        except (FileNotFoundError, KeyError, ValueError) as exc:
-            return {"type": "error", "message": str(exc)}
+        except (FileNotFoundError, KeyError, ValueError):
+            logger.exception("Could not delete dataset image")
+            return _error(
+                "DATASET_IMAGE_DELETE_FAILED",
+                "Could not delete the dataset image.",
+            )
 
     if command == "sync_exports":
         return annotations.sync_exports(payload)
@@ -414,6 +516,6 @@ async def handle_sam_point_mask(
 
     try:
         return await run_in_ai_thread(_run)
-    except Exception as exc:
+    except Exception:
         logger.exception("SAM point mask failed")
-        return {"type": "error", "message": str(exc)}
+        return _error("SAM_FAILED", "Could not create the segmentation mask.")

@@ -23,16 +23,21 @@ class FlorenceModelHandle:
         if self.model is not None:
             return
 
-        from backend.ai.model_catalog import assert_model_installed
+        from backend.ai.model_catalog import assert_model_installed, resolve_hf_snapshot
 
         assert_model_installed(self.spec.id)
-        logger.info("Loading Florence-2: %s", self.spec.hf_model_id)
+        snapshot_dir = resolve_hf_snapshot(self.spec.hf_model_id)
+        if snapshot_dir is None:
+            raise RuntimeError(
+                f"Installed Florence snapshot is incomplete: {self.spec.hf_model_id}"
+            )
+        logger.info("Loading Florence-2 from %s", snapshot_dir)
         self.processor = AutoProcessor.from_pretrained(
-            self.spec.hf_model_id,
+            str(snapshot_dir),
             local_files_only=True,
         )
         self.model = Florence2ForConditionalGeneration.from_pretrained(
-            self.spec.hf_model_id,
+            str(snapshot_dir),
             torch_dtype=self.dtype,
             local_files_only=True,
         ).to(self.device)

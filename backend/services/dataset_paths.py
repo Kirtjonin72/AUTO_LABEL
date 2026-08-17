@@ -32,14 +32,30 @@ def resolve_dataset_paths(payload: dict[str, Any]) -> DatasetPaths:
 
         return ProjectService().dataset_paths(str(project_id))
 
-    output_dir = Path(str(payload.get("output_dir") or payload.get("export_dir") or "."))
-    images_dir = Path(str(payload["images_dir"])) if payload.get("images_dir") else output_dir
-    export_dir = Path(str(payload["export_dir"])) if payload.get("export_dir") else output_dir
+    # Legacy folder mode intentionally accepts arbitrary user-selected paths.
+    # Canonicalizing them removes ambiguous ``.``/``..`` components while
+    # preserving that unrestricted behavior.
+    output_dir = Path(
+        str(payload.get("output_dir") or payload.get("export_dir") or ".")
+    ).resolve(strict=False)
+    images_dir = (
+        Path(str(payload["images_dir"])).resolve(strict=False)
+        if payload.get("images_dir")
+        else output_dir
+    )
+    export_dir = (
+        Path(str(payload["export_dir"])).resolve(strict=False)
+        if payload.get("export_dir")
+        else output_dir
+    )
 
     if payload.get("annotations_path"):
-        annotations_path = Path(str(payload["annotations_path"]))
+        annotations_path = Path(str(payload["annotations_path"])).resolve(strict=False)
     elif payload.get("annotations_dir"):
-        annotations_path = Path(str(payload["annotations_dir"])) / "annotations.json"
+        annotations_path = (
+            Path(str(payload["annotations_dir"])).resolve(strict=False)
+            / "annotations.json"
+        )
     else:
         annotations_path = output_dir / "annotations.json"
 

@@ -9,10 +9,9 @@ class LabelAnnotation {
     required List<double> polygonNorm,
     List<List<double>>? polygonParts,
   })  : polygonNorm = List<double>.from(polygonNorm),
-        polygonParts = polygonParts
-                ?.map((part) => List<double>.from(part))
-                .toList() ??
-            const [];
+        polygonParts =
+            polygonParts?.map((part) => List<double>.from(part)).toList() ??
+                const [];
 
   final int id;
   final int categoryId;
@@ -21,8 +20,7 @@ class LabelAnnotation {
   List<double> polygonNorm;
   final List<List<double>> polygonParts;
 
-  bool get hasPolygon =>
-      polygonParts.isNotEmpty || polygonNorm.length >= 6;
+  bool get hasPolygon => polygonParts.isNotEmpty || polygonNorm.length >= 6;
 
   bool get isMask {
     for (final part in allPolygonNorms) {

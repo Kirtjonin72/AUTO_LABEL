@@ -170,8 +170,7 @@ class ProjectPaths {
       return null;
     }
     try {
-      final json =
-          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       return json['folder'] as String?;
     } catch (_) {
       return null;

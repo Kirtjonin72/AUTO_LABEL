@@ -6,7 +6,7 @@ import logging
 import shutil
 import tempfile
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,78 @@ def _release_clip_scorer(clip_scorer: ClipScorer | None) -> None:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
+
+
+async def _run_retrieval_job(
+    *,
+    prompt: str,
+    total_images: int,
+    mining_turbo: bool,
+    images_dir: Path,
+    search_backends: list[str],
+    progress_events: asyncio.Queue[dict[str, Any] | None],
+    cache_dir: Path,
+    clip_scorer: ClipScorer | None,
+    image_index_offset: int,
+    should_stop: Callable[[], bool],
+) -> tuple[list[Path], int]:
+    """Run retrieval and always terminate the progress event stream."""
+    try:
+        sources = select_sources(cache_dir, search_backends)
+        if not sources:
+            return [], 0
+
+        if any(
+            name.lower() == "wikimedia" or name.lower().startswith("wikimedia:")
+            for name in search_backends
+        ):
+            from backend.retrieval.wikimedia_rate_governor import reset_governor
+
+            reset_governor()
+
+        loop = asyncio.get_running_loop()
+
+        def on_progress(progress: PipelineProgress) -> None:
+            loop.call_soon_threadsafe(
+                progress_events.put_nowait,
+                {
+                    "status": "mining",
+                    "current": progress.verified,
+                    "target": progress.target,
+                    "phase": "mining",
+                    "detail": progress.detail,
+                    "scanned": progress.scanned,
+                    "source": progress.source,
+                },
+            )
+
+        pipeline = SmartRetrievalPipeline(
+            sources=sources,
+            validator=ClipValidator(clip_scorer),
+            cache_dir=cache_dir,
+            images_dir=images_dir,
+            batch_multiplier=(
+                MINING_TURBO_BATCH_MULTIPLIER
+                if mining_turbo
+                else RETRIEVAL_BATCH_MULTIPLIER
+            ),
+            max_batches_per_source=(
+                MINING_TURBO_MAX_SEARCH_BATCHES
+                if mining_turbo
+                else MINING_MAX_SEARCH_BATCHES
+            ),
+            clip_scorer=clip_scorer,
+            image_index_offset=image_index_offset,
+        )
+        return await run_in_ai_thread(
+            pipeline.run,
+            prompt,
+            total_images,
+            on_progress,
+            should_stop,
+        )
+    finally:
+        await progress_events.put(None)
 
 
 @dataclass
@@ -254,14 +326,17 @@ class GlobalMiningAgent:
 
             progress_events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
             mining_task = asyncio.create_task(
-                self._run_smart_retrieval(
-                    request,
-                    images_dir,
-                    search_backends,
-                    progress_events,
-                    mining_cache,
-                    clip_scorer,
+                _run_retrieval_job(
+                    prompt=request.prompt,
+                    total_images=request.total_images,
+                    mining_turbo=request.mining_turbo,
+                    images_dir=images_dir,
+                    search_backends=search_backends,
+                    progress_events=progress_events,
+                    cache_dir=mining_cache,
+                    clip_scorer=clip_scorer,
                     image_index_offset=image_index_offset,
+                    should_stop=self._should_stop_mining,
                 )
             )
             clip_wait_seconds = 0
@@ -614,77 +689,4 @@ class GlobalMiningAgent:
 
     def _should_stop_mining(self) -> bool:
         return self._cancel_event is not None and self._cancel_event.is_set()
-
-    async def _run_smart_retrieval(
-        self,
-        request: AgentRequest,
-        images_dir: Path,
-        search_backends: list[str],
-        progress_events: asyncio.Queue[dict[str, Any] | None],
-        cache_dir: Path,
-        clip_scorer: ClipScorer | None,
-        *,
-        image_index_offset: int = 0,
-    ) -> tuple[list[Path], int]:
-        try:
-            sources = select_sources(cache_dir, search_backends)
-            if not sources:
-                return [], 0
-
-            if any(
-                name.lower() == "wikimedia" or name.lower().startswith("wikimedia:")
-                for name in search_backends
-            ):
-                from backend.retrieval.wikimedia_rate_governor import reset_governor
-
-                reset_governor()
-
-            loop = asyncio.get_running_loop()
-
-            def on_progress(progress: PipelineProgress) -> None:
-                loop.call_soon_threadsafe(
-                    progress_events.put_nowait,
-                    {
-                        "status": "mining",
-                        "current": progress.verified,
-                        "target": progress.target,
-                        "phase": "mining",
-                        "detail": progress.detail,
-                        "scanned": progress.scanned,
-                        "source": progress.source,
-                    },
-                )
-
-            batch_multiplier = (
-                MINING_TURBO_BATCH_MULTIPLIER
-                if request.mining_turbo
-                else RETRIEVAL_BATCH_MULTIPLIER
-            )
-            max_batches = (
-                MINING_TURBO_MAX_SEARCH_BATCHES
-                if request.mining_turbo
-                else MINING_MAX_SEARCH_BATCHES
-            )
-
-            pipeline = SmartRetrievalPipeline(
-                sources=sources,
-                validator=ClipValidator(clip_scorer),
-                cache_dir=cache_dir,
-                images_dir=images_dir,
-                batch_multiplier=batch_multiplier,
-                max_batches_per_source=max_batches,
-                clip_scorer=clip_scorer,
-                image_index_offset=image_index_offset,
-            )
-
-            verified_paths, scanned_count = await run_in_ai_thread(
-                pipeline.run,
-                request.prompt,
-                request.total_images,
-                on_progress,
-                self._should_stop_mining,
-            )
-            return verified_paths, scanned_count
-        finally:
-            await progress_events.put(None)
 

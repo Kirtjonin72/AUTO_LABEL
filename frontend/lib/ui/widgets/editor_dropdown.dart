@@ -157,9 +157,8 @@ class _EditorDropdownState extends State<EditorDropdown> {
                   child: Text(
                     widget.itemLabel(widget.value),
                     style: EditorTheme.uiText(
-                      color: widget.enabled
-                          ? EditorTheme.text
-                          : EditorTheme.muted,
+                      color:
+                          widget.enabled ? EditorTheme.text : EditorTheme.muted,
                       fontSize: 15,
                     ),
                     overflow: TextOverflow.ellipsis,

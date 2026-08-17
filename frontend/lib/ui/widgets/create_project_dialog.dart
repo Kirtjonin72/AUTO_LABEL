@@ -34,14 +34,16 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   }
 
   Future<void> _pickImages() async {
-    final path = await _picker.pickDirectory(description: 'Select images folder');
+    final path =
+        await _picker.pickDirectory(description: 'Select images folder');
     if (path != null) {
       _imagesController.text = path;
     }
   }
 
   Future<void> _pickExport() async {
-    final path = await _picker.pickDirectory(description: 'Select export folder for labels');
+    final path = await _picker.pickDirectory(
+        description: 'Select export folder for labels');
     if (path != null) {
       _exportController.text = path;
     }
@@ -53,9 +55,14 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
     }
     setState(() => _creating = true);
     final created = await context.read<AppStateProvider>().createProject(
-          name: _nameController.text.trim().isEmpty ? null : _nameController.text,
-          imagesDir: _imagesController.text.trim().isEmpty ? null : _imagesController.text,
-          exportDir: _exportController.text.trim().isEmpty ? null : _exportController.text,
+          name:
+              _nameController.text.trim().isEmpty ? null : _nameController.text,
+          imagesDir: _imagesController.text.trim().isEmpty
+              ? null
+              : _imagesController.text,
+          exportDir: _exportController.text.trim().isEmpty
+              ? null
+              : _exportController.text,
           pipelineMode: _pipelineMode,
         );
     if (!mounted) {
@@ -102,7 +109,9 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
             TextButton.icon(
               onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
               icon: Icon(_showAdvanced ? Icons.expand_less : Icons.expand_more),
-              label: Text(_showAdvanced ? 'Hide optional folders' : 'Optional: set folders now'),
+              label: Text(_showAdvanced
+                  ? 'Hide optional folders'
+                  : 'Optional: set folders now'),
             ),
             if (_showAdvanced) ...[
               const SizedBox(height: 4),
@@ -130,11 +139,11 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
                 ),
               ),
               const SizedBox(height: 8),
-            Text(
-              'annotations.json is kept privately under user_data/projects. '
-              'Only labels and masks are written to the export folder.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+              Text(
+                'annotations.json is kept privately under user_data/projects. '
+                'Only labels and masks are written to the export folder.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ],
         ),
@@ -318,7 +327,8 @@ class ProjectCard extends StatelessWidget {
                 children: [
                   IconButton(
                     tooltip: 'Project settings',
-                    onPressed: () => showProjectSettingsDialog(context, project),
+                    onPressed: () =>
+                        showProjectSettingsDialog(context, project),
                     icon: const Icon(Icons.settings_outlined),
                   ),
                   IconButton(

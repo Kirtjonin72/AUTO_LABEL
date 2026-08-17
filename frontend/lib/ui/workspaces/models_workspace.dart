@@ -114,52 +114,52 @@ class _ModelsWorkspaceState extends State<ModelsWorkspace> {
                               letterSpacing: -0.3,
                             ),
                       ),
-                          if (hasPaths) ...[
-                            const SizedBox(width: 10),
-                            _StorageChip(
-                              onTap: () => _showStorageLocations(
-                                checkpointsDir,
-                                hfCacheDir,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Install or remove model weights.',
-                        style: EditorTheme.uiText(
-                          color: EditorTheme.muted,
-                          fontSize: 15,
+                      if (hasPaths) ...[
+                        const SizedBox(width: 10),
+                        _StorageChip(
+                          onTap: () => _showStorageLocations(
+                            checkpointsDir,
+                            hfCacheDir,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
-                ),
-                if (totalModels > 0) ...[
-                  const SizedBox(width: 16),
-                  _SummaryBadge(
-                    installed: installed,
-                    total: totalModels,
-                    sizeBytes: state.modelsTotalSizeBytes,
+                  const SizedBox(height: 6),
+                  Text(
+                    'Install or remove model weights.',
+                    style: EditorTheme.uiText(
+                      color: EditorTheme.muted,
+                      fontSize: 15,
+                    ),
                   ),
                 ],
-              ],
+              ),
             ),
-            if (state.isRunningAgent) ...[
-              const SizedBox(height: 12),
-              Text(
-                'Model changes are disabled while labeling or downloading runs.',
-                style: EditorTheme.uiText(
-                  color: EditorTheme.danger,
-                  fontSize: 12,
-                ),
+            if (totalModels > 0) ...[
+              const SizedBox(width: 16),
+              _SummaryBadge(
+                installed: installed,
+                total: totalModels,
+                sizeBytes: state.modelsTotalSizeBytes,
               ),
             ],
-            const SizedBox(height: 28),
-            ModelManagerList(enabled: state.canManageModels),
           ],
-        );
+        ),
+        if (state.isRunningAgent) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Model changes are disabled while labeling or downloading runs.',
+            style: EditorTheme.uiText(
+              color: EditorTheme.danger,
+              fontSize: 12,
+            ),
+          ),
+        ],
+        const SizedBox(height: 28),
+        ModelManagerList(enabled: state.canManageModels),
+      ],
+    );
   }
 }
 
@@ -185,7 +185,7 @@ class _StorageChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              const Icon(
                 Icons.folder_outlined,
                 size: 14,
                 color: EditorTheme.muted,
@@ -199,7 +199,7 @@ class _StorageChip extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              Icon(
+              const Icon(
                 Icons.expand_more,
                 size: 14,
                 color: EditorTheme.muted,
@@ -235,7 +235,7 @@ class _SummaryBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
+          const Icon(
             Icons.sd_storage_outlined,
             size: 15,
             color: EditorTheme.muted,

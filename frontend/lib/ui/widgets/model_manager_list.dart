@@ -68,7 +68,7 @@ class _ModelManagerListState extends State<ModelManagerList> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(
+            child: const Text(
               'Remove',
               style: TextStyle(color: EditorTheme.danger),
             ),
@@ -230,7 +230,7 @@ class _CategorySection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (var j = 0; j < rowEntries.length; j++) ...[
-                if (j > 0) SizedBox(width: gap),
+                if (j > 0) const SizedBox(width: gap),
                 Expanded(
                   child: _ModelTile(
                     entry: rowEntries[j],

@@ -27,7 +27,9 @@ from backend.utils.coords import (
 )
 from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
 from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
+from backend.services.image_paths import resolve_images_dir
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
+from backend.services.project_service import ProjectService
 from backend.services.category_colors import (
     assert_color_available,
     ensure_category_color,
@@ -43,9 +45,136 @@ from backend.services.panoptic_categories import (
 )
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.annotation_store import AnnotationStore
-from backend.services.image_paths import resolve_images_dir
-from backend.services.project_service import ProjectService
 from backend.utils.image_io import images_dir_stats, list_sorted_images, read_image_size
+from backend.utils.path_safety import safe_join_under_root, validate_file_name
+
+_MAX_BRUSH_MASK_DIMENSION = 32_768
+_MAX_BRUSH_MASK_PIXELS = 100_000_000
+
+
+def _validate_brush_mask_dimensions(width: int, height: int) -> None:
+    """Reject corrupt or unreasonable image dimensions before mask allocation."""
+    if width <= 0 or height <= 0:
+        raise ValueError("Brush mask dimensions must be positive")
+    if width > _MAX_BRUSH_MASK_DIMENSION or height > _MAX_BRUSH_MASK_DIMENSION:
+        raise ValueError("Brush mask dimensions exceed the supported limit")
+    if width * height > _MAX_BRUSH_MASK_PIXELS:
+        raise ValueError("Brush mask pixel count exceeds the supported limit")
+
+
+# --- Image path and manifest helpers for annotation datasets ---
+
+
+def resolve_image_path(images_dir: Path, file_name: str) -> Path:
+    """Resolve a safe image basename beneath an image root."""
+    return safe_join_under_root(images_dir, validate_file_name(file_name))
+
+
+def resolve_existing_image_path(
+    images_dir: Path,
+    fallback_dir: Path | None,
+    file_name: str,
+) -> Path:
+    """Prefer the active image folder, then a configured fallback folder."""
+    candidate = resolve_image_path(images_dir, file_name)
+    if not candidate.is_file() and fallback_dir is not None:
+        fallback = resolve_image_path(fallback_dir, file_name)
+        if fallback.is_file():
+            return fallback
+    return candidate
+
+
+def reconcile_single_image(
+    builder: CocoBuilder,
+    images_dir: Path,
+    file_name: str,
+) -> None:
+    """Refresh one manifest image's dimensions when the file is available."""
+    try:
+        image = builder.find_image_by_name(file_name)
+        path = resolve_image_path(images_dir, file_name)
+    except (KeyError, ValueError):
+        return
+    if not path.is_file():
+        return
+
+    size = read_image_size(path)
+    if size is None:
+        return
+
+    actual_width, actual_height = size
+    if (
+        int(image.get("width") or 0) != actual_width
+        or int(image.get("height") or 0) != actual_height
+    ):
+        image["width"] = actual_width
+        image["height"] = actual_height
+
+
+def sync_images(builder: CocoBuilder, images_dir: Path) -> None:
+    """Synchronize a COCO image manifest with image files on disk."""
+    on_disk_names = {path.name for path in list_sorted_images(images_dir)}
+    seen_names: set[str] = set()
+    kept_images: list[dict] = []
+    kept_ids: set[int] = set()
+
+    for image in builder.data.get("images") or []:
+        file_name = str(image["file_name"])
+        if file_name not in on_disk_names or file_name in seen_names:
+            continue
+        seen_names.add(file_name)
+        kept_images.append(image)
+        kept_ids.add(int(image["id"]))
+
+    builder.data["images"] = kept_images
+    builder.data["annotations"] = [
+        annotation
+        for annotation in builder.data.get("annotations") or []
+        if int(annotation["image_id"]) in kept_ids
+    ]
+
+    for path in list_sorted_images(images_dir):
+        if path.name in seen_names:
+            continue
+        size = read_image_size(path)
+        if size is None:
+            continue
+        width, height = size
+        builder.add_image(path.name, width, height)
+
+
+def reconcile_image_dimensions(builder: CocoBuilder, images_dir: Path) -> bool:
+    """Reconcile stored dimensions once and report whether any changed."""
+    info = builder.data.setdefault("info", {})
+    if info.get("dimensions_reconciled"):
+        return False
+
+    changed = False
+    for image in builder.data.get("images") or []:
+        file_name = str(image.get("file_name") or "")
+        if not file_name:
+            continue
+        try:
+            path = resolve_image_path(images_dir, file_name)
+        except ValueError:
+            continue
+        if not path.is_file():
+            continue
+        size = read_image_size(path)
+        if size is None:
+            continue
+        actual_width, actual_height = size
+        if (
+            int(image.get("width") or 0) != actual_width
+            or int(image.get("height") or 0) != actual_height
+        ):
+            image["width"] = actual_width
+            image["height"] = actual_height
+            changed = True
+
+    if changed or builder.data.get("images"):
+        info["dimensions_reconciled"] = True
+    return changed
 
 
 @dataclass
@@ -158,9 +287,7 @@ class AnnotationService:
             project_dir = paths.annotations_path.parent.resolve()
             self._annotation_store.discard(paths)
         except FileNotFoundError:
-            from backend.config import PROJECTS_DIR
-
-            candidate = (PROJECTS_DIR / project_id).resolve()
+            candidate = project_service._project_dir(project_id)
             if candidate.is_dir():
                 project_dir = candidate
 
@@ -199,11 +326,15 @@ class AnnotationService:
             file_name = str(image.get("file_name") or "")
             if not file_name:
                 continue
-            image_path = images_dir / file_name
-            if not image_path.is_file() and paths.images_dir is not None:
-                alt = paths.images_dir / file_name
-                if alt.is_file():
-                    image_path = alt
+            try:
+                image_path = resolve_existing_image_path(
+                    images_dir,
+                    paths.images_dir,
+                    file_name,
+                )
+            except ValueError:
+                # Ignore unsafe names from a hand-edited or imported manifest.
+                continue
             if not image_path.is_file():
                 continue
             image_id = int(image["id"])
@@ -337,10 +468,10 @@ class AnnotationService:
         )
         limit_raw = payload.get("limit")
         if limit_raw is None:
-            limit = index.total_count()
+            limit = min(500, index.total_count())
             offset = 0
         else:
-            limit = max(1, int(limit_raw))
+            limit = min(500, max(1, int(limit_raw)))
         page_images = index.fetch_page(offset, limit)
         total_images = index.total_count()
         labeled_count = index.labeled_count()
@@ -417,9 +548,11 @@ class AnnotationService:
             raw_annotations=raw_list,
         )
 
-        image_path = images_dir / file_name
-        if not image_path.is_file() and paths.images_dir is not None:
-            image_path = paths.images_dir / file_name
+        image_path = resolve_existing_image_path(
+            images_dir,
+            paths.images_dir,
+            file_name,
+        )
 
         return {
             "type": "image_annotations",
@@ -463,9 +596,11 @@ class AnnotationService:
                     categories=categories,
                     raw_annotations=raw_list,
                 )
-                image_path = images_dir / file_name
-                if not image_path.is_file() and paths.images_dir is not None:
-                    image_path = paths.images_dir / file_name
+                image_path = resolve_existing_image_path(
+                    images_dir,
+                    paths.images_dir,
+                    file_name,
+                )
                 images.append(
                     {
                         "type": "image_annotations",
@@ -567,6 +702,7 @@ class AnnotationService:
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
+        _validate_brush_mask_dimensions(width, height)
         image_id = int(image["id"])
         resolved_category_id = self._resolve_category_id(builder, label, category_id)
 
@@ -597,6 +733,7 @@ class AnnotationService:
         image = builder.find_image_by_name(file_name)
         width = int(image["width"])
         height = int(image["height"])
+        _validate_brush_mask_dimensions(width, height)
         image_id = int(image["id"])
         categories = {
             int(category["id"]): str(category["name"])
@@ -692,9 +829,11 @@ class AnnotationService:
         height = int(image["height"])
         resolved_category_id = self._resolve_category_id(builder, label, category_id)
 
-        image_path = images_dir / file_name
-        if not image_path.is_file() and paths.images_dir is not None:
-            image_path = paths.images_dir / file_name
+        image_path = resolve_existing_image_path(
+            images_dir,
+            paths.images_dir,
+            file_name,
+        )
         bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if bgr is None:
             raise FileNotFoundError(f"Could not read image: {image_path}")
@@ -984,7 +1123,7 @@ class AnnotationService:
 
     def delete_dataset_image(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
-        file_name = str(payload["file_name"])
+        file_name = validate_file_name(str(payload["file_name"]))
         key = self._session_key(paths)
         session = self._sessions.get(key)
         if session is not None:
@@ -996,11 +1135,11 @@ class AnnotationService:
         image = builder.find_image_by_name(file_name)
         image_id = int(image["id"])
 
-        image_path = images_dir / file_name
-        if not image_path.is_file() and paths.images_dir is not None:
-            alt = paths.images_dir / file_name
-            if alt.is_file():
-                image_path = alt
+        image_path = resolve_existing_image_path(
+            images_dir,
+            paths.images_dir,
+            file_name,
+        )
 
         annotations = builder.data.get("annotations") or []
         removed_annotations = sum(
@@ -1136,7 +1275,7 @@ class AnnotationService:
 
         if session is not None and not needs_sync:
             if file_name:
-                self._reconcile_single_image(session.builder, images_dir, file_name)
+                reconcile_single_image(session.builder, images_dir, file_name)
             return session.builder, session.images_dir, False
 
         if coco_path.is_file():
@@ -1156,7 +1295,7 @@ class AnnotationService:
                     preserve_caches=False,
                 )
                 if file_name:
-                    self._reconcile_single_image(builder, images_dir, file_name)
+                    reconcile_single_image(builder, images_dir, file_name)
                 return builder, images_dir, imported_yolo
 
             builder = CocoBuilder.from_file(coco_path)
@@ -1167,8 +1306,8 @@ class AnnotationService:
                     or stored_mtime != str(images_max_mtime)
                 )
                 if images_manifest_stale:
-                    self._sync_images(builder, images_dir)
-                if self._reconcile_image_dimensions(builder, images_dir):
+                    sync_images(builder, images_dir)
+                if reconcile_image_dimensions(builder, images_dir):
                     builder.data.setdefault("info", {})["dimensions_reconciled"] = True
                     builder.save(coco_path)
                     coco_mtime = int(coco_path.stat().st_mtime_ns)
@@ -1181,7 +1320,7 @@ class AnnotationService:
                 preserve_caches=False,
             )
             if file_name:
-                self._reconcile_single_image(builder, images_dir, file_name)
+                reconcile_single_image(builder, images_dir, file_name)
             return builder, images_dir, imported_yolo
 
         class_names = _read_class_names(paths.export_dir / "labels")
@@ -1216,32 +1355,6 @@ class AnnotationService:
         builder.save(coco_path)
         self._touch_session(paths, builder, images_dir, preserve_caches=False)
         return builder, images_dir, imported_yolo
-
-    def _reconcile_single_image(
-        self,
-        builder: CocoBuilder,
-        images_dir: Path,
-        file_name: str,
-    ) -> None:
-        try:
-            image = builder.find_image_by_name(file_name)
-        except (KeyError, ValueError):
-            return
-
-        path = images_dir / file_name
-        if not path.is_file():
-            return
-
-        size = read_image_size(path)
-        if size is None:
-            return
-
-        actual_w, actual_h = size
-        stored_w = int(image.get("width") or 0)
-        stored_h = int(image.get("height") or 0)
-        if stored_w != actual_w or stored_h != actual_h:
-            image["width"] = actual_w
-            image["height"] = actual_h
 
     def _ensure_session_indexes(
         self,
@@ -1459,95 +1572,10 @@ class AnnotationService:
         else:
             builder = CocoBuilder([{"id": 1, "name": "object"}])
 
-        on_disk_names = {path.name for path in list_sorted_images(images_dir)}
-        seen_names: set[str] = set()
-        kept_images: list[dict[str, Any]] = []
-        kept_ids: set[int] = set()
-        for image in builder.data.get("images") or []:
-            file_name = str(image["file_name"])
-            if file_name not in on_disk_names or file_name in seen_names:
-                continue
-            seen_names.add(file_name)
-            kept_images.append(image)
-            kept_ids.add(int(image["id"]))
-        builder.data["images"] = kept_images
-        builder.data["annotations"] = [
-            ann
-            for ann in builder.data.get("annotations") or []
-            if int(ann["image_id"]) in kept_ids
-        ]
-
-        for path in list_sorted_images(images_dir):
-            if path.name in seen_names:
-                continue
-            size = read_image_size(path)
-            if size is None:
-                continue
-            width, height = size
-            builder.add_image(path.name, width, height)
+        sync_images(builder, images_dir)
 
         builder.save(coco_path)
         return builder
-
-    def _sync_images(self, builder: CocoBuilder, images_dir: Path) -> None:
-        on_disk_names = {path.name for path in list_sorted_images(images_dir)}
-        seen_names: set[str] = set()
-        kept_images: list[dict[str, Any]] = []
-        kept_ids: set[int] = set()
-        for image in builder.data.get("images") or []:
-            file_name = str(image["file_name"])
-            if file_name not in on_disk_names or file_name in seen_names:
-                continue
-            seen_names.add(file_name)
-            kept_images.append(image)
-            kept_ids.add(int(image["id"]))
-        builder.data["images"] = kept_images
-        builder.data["annotations"] = [
-            ann
-            for ann in builder.data.get("annotations") or []
-            if int(ann["image_id"]) in kept_ids
-        ]
-
-        for path in list_sorted_images(images_dir):
-            if path.name in seen_names:
-                continue
-            size = read_image_size(path)
-            if size is None:
-                continue
-            width, height = size
-            builder.add_image(path.name, width, height)
-
-    def _reconcile_image_dimensions(
-        self,
-        builder: CocoBuilder,
-        images_dir: Path,
-    ) -> bool:
-        info = builder.data.setdefault("info", {})
-        if info.get("dimensions_reconciled"):
-            return False
-
-        changed = False
-        for image in builder.data.get("images") or []:
-            file_name = str(image.get("file_name") or "")
-            if not file_name:
-                continue
-            path = images_dir / file_name
-            if not path.is_file():
-                continue
-            size = read_image_size(path)
-            if size is None:
-                continue
-            actual_w, actual_h = size
-            stored_w = int(image.get("width") or 0)
-            stored_h = int(image.get("height") or 0)
-            if stored_w != actual_w or stored_h != actual_h:
-                image["width"] = actual_w
-                image["height"] = actual_h
-                changed = True
-
-        if changed or builder.data.get("images"):
-            info["dimensions_reconciled"] = True
-        return changed
 
     def _load_or_create_builder(self, paths: DatasetPaths) -> CocoBuilder:
         coco_path = paths.annotations_path

@@ -17,7 +17,11 @@ from backend.config import (
     RETRIEVAL_CLIP_MODEL,
     RETRIEVAL_CLIP_THRESHOLD,
 )
-from backend.ai.model_catalog import CLIP_MODEL_ID, assert_model_installed
+from backend.ai.model_catalog import (
+    CLIP_MODEL_ID,
+    assert_model_installed,
+    resolve_hf_snapshot,
+)
 from backend.ai.model_errors import ModelNotInstalledError
 
 logger = logging.getLogger(__name__)
@@ -196,20 +200,25 @@ class ClipScorer:
             if self._model is not None and self._processor is not None:
                 return
             assert_model_installed(CLIP_MODEL_ID)
+            snapshot_dir = resolve_hf_snapshot(self._model_id)
+            if snapshot_dir is None:
+                raise RuntimeError(
+                    f"Installed CLIP snapshot is incomplete: {self._model_id}"
+                )
             from transformers import CLIPModel, CLIPProcessor
 
             logger.info(
-                "Loading CLIP retrieval model %r on %s (batch=%s)",
-                self._model_id,
+                "Loading CLIP retrieval model from %s on %s (batch=%s)",
+                snapshot_dir,
                 self._device,
                 self._batch_size,
             )
             self._processor = CLIPProcessor.from_pretrained(
-                self._model_id,
+                str(snapshot_dir),
                 local_files_only=True,
             )
             self._model = CLIPModel.from_pretrained(
-                self._model_id,
+                str(snapshot_dir),
                 local_files_only=True,
             )
             self._model.to(self._device)

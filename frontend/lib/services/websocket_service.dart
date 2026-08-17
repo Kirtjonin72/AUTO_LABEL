@@ -1,18 +1,29 @@
-/// WebSocket client for the Python backend.
-///
-/// - Persistent connection for editor RPC (one in-flight request).
-/// - Ephemeral connections for streaming: agent, pipeline, model download.
+// WebSocket client for the Python backend.
+//
+// - Persistent connection for editor RPC (one in-flight request).
+// - Ephemeral connections for streaming: agent, pipeline, model download.
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/services/local_backend_auth.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:web_socket_channel/io.dart';
+
+typedef WebSocketChannelFactory = WebSocketChannel Function();
+typedef RequestIdFactory = String Function();
 
 class BackendWebSocketService {
+  BackendWebSocketService({String? backendToken})
+      : _backendToken = backendToken ?? LocalBackendAuth.token;
+
+  static const _tokenHeader = 'X-Autolabel-Token';
+  final String _backendToken;
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   Completer<Map<String, dynamic>>? _pendingRequest;
   List<String>? _pendingAcceptTypes;
+  String? _pendingRequestId;
   Future<void> _requestTail = Future.value();
 
   Future<void> connect() async {
@@ -25,13 +36,25 @@ class BackendWebSocketService {
   }
 
   void _openChannel() {
-    _channel = WebSocketChannel.connect(Uri.parse(AppConstants.wsUrl));
+    _channel = _connectChannel();
     _subscription = _channel!.stream.listen(
       _handleIncoming,
       onError: (_) => _resetChannel(),
       onDone: () => _resetChannel(),
     );
   }
+
+  WebSocketChannel _connectChannel() {
+    return IOWebSocketChannel.connect(
+      Uri.parse(AppConstants.wsUrl),
+      headers: {_tokenHeader: _backendToken},
+    );
+  }
+
+  EphemeralWebSocketStream get _ephemeralStreams => EphemeralWebSocketStream(
+        connect: _connectChannel,
+        nextRequestId: LocalBackendAuth.nextRequestId,
+      );
 
   void _resetChannel() {
     _channel = null;
@@ -42,10 +65,15 @@ class BackendWebSocketService {
   void _failPendingRequest(String message) {
     final pending = _pendingRequest;
     if (pending != null && !pending.isCompleted) {
-      pending.complete({'type': 'error', 'message': message});
+      pending.complete({
+        'type': 'error',
+        'message': message,
+        if (_pendingRequestId != null) 'request_id': _pendingRequestId,
+      });
     }
     _pendingRequest = null;
     _pendingAcceptTypes = null;
+    _pendingRequestId = null;
   }
 
   void _handleIncoming(dynamic raw) {
@@ -55,12 +83,16 @@ class BackendWebSocketService {
       if (pending == null || pending.isCompleted) {
         return;
       }
+      if (event['request_id'] != _pendingRequestId) {
+        return;
+      }
       final type = event['type'] as String?;
       if (type == 'error' ||
           (type != null && (_pendingAcceptTypes?.contains(type) ?? false))) {
         pending.complete(event);
         _pendingRequest = null;
         _pendingAcceptTypes = null;
+        _pendingRequestId = null;
       }
     } catch (error) {
       _failPendingRequest('Invalid backend payload: $error');
@@ -88,6 +120,7 @@ class BackendWebSocketService {
     }
 
     channel.sink.add(jsonEncode({
+      'request_id': LocalBackendAuth.nextRequestId(),
       'command': command,
       'payload': payload,
     }));
@@ -105,150 +138,28 @@ class BackendWebSocketService {
   }
 
   /// Uses its own WebSocket (same as CLI tests) so agent events are never lost.
-  Stream<Map<String, dynamic>> runAgent(Map<String, dynamic> payload) async* {
-    late WebSocketChannel channel;
-    try {
-      channel = WebSocketChannel.connect(Uri.parse(AppConstants.wsUrl));
-    } catch (error) {
-      yield {
-        'type': 'error',
-        'message': 'Could not connect to backend: $error',
-      };
-      return;
-    }
-    final controller = StreamController<Map<String, dynamic>>();
-    var finished = false;
-
-    void finish(Map<String, dynamic> event) {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      if (!controller.isClosed) {
-        controller.add(event);
-        controller.close();
-      }
-    }
-
-    late StreamSubscription<dynamic> subscription;
-    subscription = channel.stream.listen(
-      (raw) {
-        try {
-          final event = jsonDecode(raw as String) as Map<String, dynamic>;
-          final type = event['type'] as String?;
-          if (type != 'agent_progress' &&
-              type != 'agent_result' &&
-              type != 'error') {
-            return;
-          }
-          if (!controller.isClosed) {
-            controller.add(event);
-          }
-          if (type == 'agent_result' || type == 'error') {
-            finished = true;
-            subscription.cancel();
-            if (!controller.isClosed) {
-              controller.close();
-            }
-          }
-        } catch (error) {
-          finish({'type': 'error', 'message': 'Invalid backend payload: $error'});
-        }
-      },
-      onError: (Object error) {
-        finish({'type': 'error', 'message': error.toString()});
-      },
-      onDone: () {
-        if (!finished) {
-          finish({'type': 'error', 'message': 'Backend connection closed'});
-        }
-      },
+  Stream<Map<String, dynamic>> runAgent(Map<String, dynamic> payload) {
+    return _ephemeralStreams.run(
+      command: 'run_agent',
+      payload: payload,
+      progressTypes: const {'agent_progress'},
+      terminalTypes: const {'agent_result', 'error'},
+      timeout: const Duration(minutes: 45),
+      timeoutMessage: 'Agent timed out after 45 minutes',
+      connectionErrorPrefix: 'Could not connect to backend: ',
     );
-
-    channel.sink.add(jsonEncode({
-      'command': 'run_agent',
-      'payload': payload,
-    }));
-
-    try {
-      yield* controller.stream.timeout(
-        const Duration(minutes: 45),
-        onTimeout: (sink) {
-          finish({
-            'type': 'error',
-            'message': 'Agent timed out after 45 minutes',
-          });
-        },
-      );
-    } finally {
-      await subscription.cancel();
-      await channel.sink.close();
-    }
   }
 
   /// Dedicated WebSocket stream for folder labeling (same pattern as runAgent).
-  Stream<Map<String, dynamic>> runPipeline(Map<String, dynamic> payload) async* {
-    final channel = WebSocketChannel.connect(Uri.parse(AppConstants.wsUrl));
-    final controller = StreamController<Map<String, dynamic>>();
-    var finished = false;
-
-    void finish(Map<String, dynamic> event) {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      if (!controller.isClosed) {
-        controller.add(event);
-        controller.close();
-      }
-    }
-
-    late StreamSubscription<dynamic> subscription;
-    subscription = channel.stream.listen(
-      (raw) {
-        try {
-          final event = jsonDecode(raw as String) as Map<String, dynamic>;
-          final type = event['type'] as String?;
-          if (type == 'pipeline_result' || type == 'error') {
-            finish(event);
-            return;
-          }
-          if (type == 'pipeline_progress' && !controller.isClosed) {
-            controller.add(event);
-          }
-        } catch (error) {
-          finish({'type': 'error', 'message': 'Invalid backend payload: $error'});
-        }
-      },
-      onError: (Object error) {
-        finish({'type': 'error', 'message': error.toString()});
-      },
-      onDone: () {
-        if (!finished) {
-          finish({'type': 'error', 'message': 'Backend connection closed'});
-        }
-      },
+  Stream<Map<String, dynamic>> runPipeline(Map<String, dynamic> payload) {
+    return _ephemeralStreams.run(
+      command: 'run_pipeline',
+      payload: payload,
+      progressTypes: const {'pipeline_progress'},
+      terminalTypes: const {'pipeline_result', 'error'},
+      timeout: const Duration(hours: 2),
+      timeoutMessage: 'Labeling timed out after 2 hours',
     );
-
-    channel.sink.add(jsonEncode({
-      'command': 'run_pipeline',
-      'payload': payload,
-    }));
-
-    try {
-      yield* controller.stream.timeout(
-        const Duration(hours: 2),
-        onTimeout: (sink) {
-          finish({
-            'type': 'error',
-            'message': 'Labeling timed out after 2 hours',
-          });
-        },
-      );
-    } finally {
-      await subscription.cancel();
-      await channel.sink.close();
-    }
   }
 
   Future<Map<String, dynamic>> request(
@@ -308,8 +219,11 @@ class BackendWebSocketService {
 
     _pendingRequest = Completer<Map<String, dynamic>>();
     _pendingAcceptTypes = acceptTypes;
+    final requestId = LocalBackendAuth.nextRequestId();
+    _pendingRequestId = requestId;
 
     channel.sink.add(jsonEncode({
+      'request_id': requestId,
       'command': command,
       'payload': payload,
     }));
@@ -318,10 +232,15 @@ class BackendWebSocketService {
       return await _pendingRequest!.future.timeout(timeout);
     } on TimeoutException {
       _failPendingRequest('Backend request timed out');
-      return {'type': 'error', 'message': 'Backend request timed out'};
+      return {
+        'type': 'error',
+        'message': 'Backend request timed out',
+        'request_id': requestId,
+      };
     } finally {
       _pendingRequest = null;
       _pendingAcceptTypes = null;
+      _pendingRequestId = null;
     }
   }
 
@@ -377,68 +296,15 @@ class BackendWebSocketService {
     );
   }
 
-  Stream<Map<String, dynamic>> downloadModel(String modelId) async* {
-    final channel = WebSocketChannel.connect(Uri.parse(AppConstants.wsUrl));
-    final controller = StreamController<Map<String, dynamic>>();
-    var finished = false;
-
-    void finish(Map<String, dynamic> event) {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      if (!controller.isClosed) {
-        controller.add(event);
-        controller.close();
-      }
-    }
-
-    late StreamSubscription<dynamic> subscription;
-    subscription = channel.stream.listen(
-      (raw) {
-        try {
-          final event = jsonDecode(raw as String) as Map<String, dynamic>;
-          final type = event['type'] as String?;
-          if (type == 'model_download_complete' || type == 'error') {
-            finish(event);
-            return;
-          }
-          if (type == 'model_download_progress' && !controller.isClosed) {
-            controller.add(event);
-          }
-        } catch (error) {
-          finish({'type': 'error', 'message': 'Invalid backend payload: $error'});
-        }
-      },
-      onError: (Object error) {
-        finish({'type': 'error', 'message': error.toString()});
-      },
-      onDone: () {
-        if (!finished) {
-          finish({'type': 'error', 'message': 'Backend connection closed'});
-        }
-      },
+  Stream<Map<String, dynamic>> downloadModel(String modelId) {
+    return _ephemeralStreams.run(
+      command: 'download_model',
+      payload: {'model_id': modelId},
+      progressTypes: const {'model_download_progress'},
+      terminalTypes: const {'model_download_complete', 'error'},
+      timeout: const Duration(hours: 2),
+      timeoutMessage: 'Model download timed out after 2 hours',
     );
-
-    channel.sink.add(jsonEncode({
-      'command': 'download_model',
-      'payload': {'model_id': modelId},
-    }));
-
-    try {
-      yield* controller.stream.timeout(
-        const Duration(hours: 2),
-        onTimeout: (sink) {
-          finish({
-            'type': 'error',
-            'message': 'Model download timed out after 2 hours',
-          });
-        },
-      );
-    } finally {
-      await subscription.cancel();
-      await channel.sink.close();
-    }
   }
 
   Future<Map<String, dynamic>> getMiningContact() {
@@ -806,5 +672,129 @@ class BackendWebSocketService {
 
   void dispose() {
     disconnect();
+  }
+}
+
+/// Decodes an event only when it belongs to the active request and type set.
+Map<String, dynamic>? decodeCorrelatedWebSocketEvent(
+  dynamic raw, {
+  required String requestId,
+  required Set<String> acceptedTypes,
+}) {
+  final event = jsonDecode(raw as String) as Map<String, dynamic>;
+  if (event['request_id'] != requestId) {
+    return null;
+  }
+  final type = event['type'] as String?;
+  if (type == null || !acceptedTypes.contains(type)) {
+    return null;
+  }
+  return event;
+}
+
+/// Owns one short-lived WebSocket command stream from connect through close.
+class EphemeralWebSocketStream {
+  const EphemeralWebSocketStream({
+    required WebSocketChannelFactory connect,
+    required RequestIdFactory nextRequestId,
+  })  : _connect = connect,
+        _nextRequestId = nextRequestId;
+
+  final WebSocketChannelFactory _connect;
+  final RequestIdFactory _nextRequestId;
+
+  Stream<Map<String, dynamic>> run({
+    required String command,
+    required Map<String, dynamic> payload,
+    required Set<String> progressTypes,
+    required Set<String> terminalTypes,
+    required Duration timeout,
+    required String timeoutMessage,
+    String? connectionErrorPrefix,
+  }) async* {
+    final requestId = _nextRequestId();
+    late WebSocketChannel channel;
+    try {
+      channel = _connect();
+    } catch (error) {
+      if (connectionErrorPrefix == null) {
+        rethrow;
+      }
+      yield {
+        'type': 'error',
+        'message': '$connectionErrorPrefix$error',
+      };
+      return;
+    }
+
+    final controller = StreamController<Map<String, dynamic>>();
+    final acceptedTypes = {...progressTypes, ...terminalTypes};
+    var finished = false;
+
+    void finish(Map<String, dynamic> event) {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      if (!controller.isClosed) {
+        controller.add(event);
+        unawaited(controller.close());
+      }
+    }
+
+    final subscription = channel.stream.listen(
+      (raw) {
+        try {
+          final event = decodeCorrelatedWebSocketEvent(
+            raw,
+            requestId: requestId,
+            acceptedTypes: acceptedTypes,
+          );
+          if (event == null || finished || controller.isClosed) {
+            return;
+          }
+          final type = event['type'] as String;
+          if (terminalTypes.contains(type)) {
+            finish(event);
+          } else {
+            controller.add(event);
+          }
+        } catch (error) {
+          finish({
+            'type': 'error',
+            'message': 'Invalid backend payload: $error',
+          });
+        }
+      },
+      onError: (Object error) {
+        finish({'type': 'error', 'message': error.toString()});
+      },
+      onDone: () {
+        if (!finished) {
+          finish({
+            'type': 'error',
+            'message': 'Backend connection closed',
+          });
+        }
+      },
+    );
+
+    channel.sink.add(jsonEncode({
+      'request_id': requestId,
+      'command': command,
+      'payload': payload,
+    }));
+
+    try {
+      yield* controller.stream.timeout(
+        timeout,
+        onTimeout: (_) {
+          finish({'type': 'error', 'message': timeoutMessage});
+        },
+      );
+    } finally {
+      await subscription.cancel();
+      await channel.sink.close();
+    }
   }
 }

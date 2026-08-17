@@ -32,7 +32,8 @@ class _CategoryColorPickerDialog extends StatefulWidget {
       _CategoryColorPickerDialogState();
 }
 
-class _CategoryColorPickerDialogState extends State<_CategoryColorPickerDialog> {
+class _CategoryColorPickerDialogState
+    extends State<_CategoryColorPickerDialog> {
   late final ValueNotifier<Color> _selected;
   final GlobalKey<_RgbSlidersSectionState> _rgbKey =
       GlobalKey<_RgbSlidersSectionState>();
@@ -148,8 +149,7 @@ class _CategoryColorPickerDialogState extends State<_CategoryColorPickerDialog> 
                       selected,
                     ),
                     taken: _isTaken(CategoryColors.parseHex(hex)!),
-                    onTap: () =>
-                        _selectPreset(CategoryColors.parseHex(hex)!),
+                    onTap: () => _selectPreset(CategoryColors.parseHex(hex)!),
                   ),
               ],
             ),

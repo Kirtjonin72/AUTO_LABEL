@@ -259,8 +259,7 @@ Widget _buildCategoryTile(
                   '$hotkeyLabel${category.name}',
                   style: TextStyle(
                     color: selected ? EditorTheme.textStrong : EditorTheme.text,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                   ),
                 ),
               ),
@@ -285,7 +284,7 @@ Widget _buildCategoryTile(
                 tooltip: 'Delete class',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                icon: Icon(
+                icon: const Icon(
                   Icons.delete_outline,
                   size: 16,
                   color: EditorTheme.muted,
@@ -476,8 +475,7 @@ Future<void> _showAddClassDialog(
 }) async {
   final controller = TextEditingController();
   final title = isThing ? 'Add thing class' : 'Add stuff class';
-  final hint =
-      isThing ? 'e.g. person, car, bottle' : 'e.g. sky, road, grass';
+  final hint = isThing ? 'e.g. person, car, bottle' : 'e.g. sky, road, grass';
   final added = await showDialog<bool>(
     context: context,
     builder: (dialogContext) {
@@ -495,8 +493,9 @@ Future<void> _showAddClassDialog(
             labelText: 'Class name',
             labelStyle: const TextStyle(color: EditorTheme.muted),
             hintText: hint,
-            hintStyle: TextStyle(color: EditorTheme.muted.withValues(alpha: 0.7)),
-            enabledBorder: OutlineInputBorder(
+            hintStyle:
+                TextStyle(color: EditorTheme.muted.withValues(alpha: 0.7)),
+            enabledBorder: const OutlineInputBorder(
               borderSide: BorderSide(color: EditorTheme.border),
             ),
             focusedBorder: const OutlineInputBorder(
@@ -550,13 +549,13 @@ Future<void> _showRenameClassDialog(
           controller: controller,
           autofocus: true,
           style: const TextStyle(color: EditorTheme.text),
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             labelText: 'Class name',
-            labelStyle: const TextStyle(color: EditorTheme.muted),
+            labelStyle: TextStyle(color: EditorTheme.muted),
             enabledBorder: OutlineInputBorder(
               borderSide: BorderSide(color: EditorTheme.border),
             ),
-            focusedBorder: const OutlineInputBorder(
+            focusedBorder: OutlineInputBorder(
               borderSide: BorderSide(color: EditorTheme.accent),
             ),
           ),
@@ -652,7 +651,8 @@ class _EditorSidebar extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(14, 16, 14, 8),
               children: [
-                if (state.activeProject != null || state.editorFolder != null) ...[
+                if (state.activeProject != null ||
+                    state.editorFolder != null) ...[
                   Text(
                     'Project',
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
@@ -730,9 +730,10 @@ class _EditorSidebar extends StatelessWidget {
                           state.editorCategories.length <= 9
                               ? 'Classes [1-9]'
                               : 'Classes [1-9 hotkeys]',
-                          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                                color: EditorTheme.muted,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.labelLarge?.copyWith(
+                                    color: EditorTheme.muted,
+                                  ),
                         ),
                       ),
                       TextButton.icon(
@@ -791,11 +792,7 @@ class _EditorTopBar extends StatelessWidget {
 
     final detailLine = total == 0
         ? 'Open a folder from the sidebar'
-        : category == null
-            ? state.editorPanopticMode
-                ? 'Add thing/stuff classes (sidebar) or run Label folder from Create${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}'
-                : 'Add a class to label with SAM${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}'
-            : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
+        : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
 
     return Container(
       height: EditorTheme.topBarHeight,
@@ -815,9 +812,7 @@ class _EditorTopBar extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      total == 0
-                          ? 'No dataset loaded'
-                          : image?.fileName ?? '',
+                      total == 0 ? 'No dataset loaded' : image?.fileName ?? '',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                             color: tool == EditorInteractionTool.eraser
                                 ? EditorTheme.danger
@@ -861,114 +856,6 @@ class _EditorTopBar extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _EditorTopBarStatus extends StatelessWidget {
-  const _EditorTopBarStatus({required this.message});
-
-  final String? message;
-
-  static bool _looksLikeError(String text) {
-    final lower = text.toLowerCase();
-    return lower.contains('fail') ||
-        lower.contains('error') ||
-        lower.contains('could not') ||
-        lower.contains('not ready');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = message?.trim();
-    if (text == null || text.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    final isError = _looksLikeError(text);
-    final color = isError ? EditorTheme.danger : EditorTheme.accentHover;
-
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 150),
-      child: Text(
-        text,
-        key: ValueKey(text),
-        textAlign: TextAlign.center,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
-}
-
-class _EditorImageNavigator extends StatelessWidget {
-  const _EditorImageNavigator({
-    required this.frame,
-    required this.total,
-    required this.enabled,
-    required this.onPrevious,
-    required this.onNext,
-  });
-
-  final int frame;
-  final int total;
-  final bool enabled;
-  final VoidCallback onPrevious;
-  final VoidCallback onNext;
-
-  @override
-  Widget build(BuildContext context) {
-    final counterStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-        );
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: EditorTheme.panelElev,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: EditorTheme.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: 'Previous image (A / ←)',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.chevron_left_rounded, size: 22),
-              color: enabled ? EditorTheme.text : EditorTheme.muted,
-              onPressed: enabled ? onPrevious : null,
-            ),
-            RichText(
-              text: TextSpan(
-                style: counterStyle,
-                children: [
-                  TextSpan(
-                    text: '$frame',
-                    style: TextStyle(color: EditorTheme.accentHover),
-                  ),
-                  TextSpan(
-                    text: ' / $total',
-                    style: const TextStyle(color: EditorTheme.muted),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: 'Next image (D / →)',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.chevron_right_rounded, size: 22),
-              color: enabled ? EditorTheme.text : EditorTheme.muted,
-              onPressed: enabled ? onNext : null,
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1099,20 +986,21 @@ class _EditorStage extends StatelessWidget {
               annotations: state.visibleAnnotations,
               annotationMode: state.editorAnnotationMode,
               tool: state.interactionTool,
-              activeClassColor:
-                  state.activeCategory?.color ?? EditorTheme.accent,
+              activeClassColor: state.activeCategory.color,
               categoryColors: state.editorCategoryColors,
               brushRadius: brushRadius,
               inputBlocked: state.samProcessing,
               samLoading: state.samProcessing,
               pendingSamPoint: state.pendingSamPoint,
               onRequestFocus: () => focusNode.requestFocus(),
-              onCreateBox: state.interactionTool == EditorInteractionTool.drawBox
-                  ? state.createAnnotationFromBox
-                  : null,
-              onSamPointClick: state.interactionTool == EditorInteractionTool.sam
-                  ? state.createSamMaskAt
-                  : null,
+              onCreateBox:
+                  state.interactionTool == EditorInteractionTool.drawBox
+                      ? state.createAnnotationFromBox
+                      : null,
+              onSamPointClick:
+                  state.interactionTool == EditorInteractionTool.sam
+                      ? state.createSamMaskAt
+                      : null,
               onCreateBrushMask:
                   state.interactionTool == EditorInteractionTool.brush
                       ? state.commitBrushMask
@@ -1133,17 +1021,17 @@ class _EditorStage extends StatelessWidget {
                               EditorAnnotationMode.segmentation
                       ? state.commitEraserMask
                       : null,
-              onEraserClick:
-                  state.interactionTool == EditorInteractionTool.eraser &&
-                          state.editorAnnotationMode == EditorAnnotationMode.bbox
-                      ? (point) {
-                          context.read<AppStateProvider>().deleteAnnotationAt(
-                                point,
-                                image.width.toDouble(),
-                                image.height.toDouble(),
-                              );
-                        }
-                      : null,
+              onEraserClick: state.interactionTool ==
+                          EditorInteractionTool.eraser &&
+                      state.editorAnnotationMode == EditorAnnotationMode.bbox
+                  ? (point) {
+                      context.read<AppStateProvider>().deleteAnnotationAt(
+                            point,
+                            image.width.toDouble(),
+                            image.height.toDouble(),
+                          );
+                    }
+                  : null,
             );
           },
         ),
@@ -1336,4 +1224,112 @@ class _UndoIntent extends Intent {
 
 class _RedoIntent extends Intent {
   const _RedoIntent();
+}
+
+class _EditorTopBarStatus extends StatelessWidget {
+  const _EditorTopBarStatus({required this.message});
+
+  final String? message;
+
+  static bool _looksLikeError(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('fail') ||
+        lower.contains('error') ||
+        lower.contains('could not') ||
+        lower.contains('not ready');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = message?.trim();
+    if (text == null || text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final isError = _looksLikeError(text);
+    final color = isError ? EditorTheme.danger : EditorTheme.accentHover;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 150),
+      child: Text(
+        text,
+        key: ValueKey(text),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+class _EditorImageNavigator extends StatelessWidget {
+  const _EditorImageNavigator({
+    required this.frame,
+    required this.total,
+    required this.enabled,
+    required this.onPrevious,
+    required this.onNext,
+  });
+
+  final int frame;
+  final int total;
+  final bool enabled;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    final counterStyle = Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+        );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: EditorTheme.panelElev,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: EditorTheme.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Previous image (A / ←)',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_left_rounded, size: 22),
+              color: enabled ? EditorTheme.text : EditorTheme.muted,
+              onPressed: enabled ? onPrevious : null,
+            ),
+            RichText(
+              text: TextSpan(
+                style: counterStyle,
+                children: [
+                  TextSpan(
+                    text: '$frame',
+                    style: const TextStyle(color: EditorTheme.accentHover),
+                  ),
+                  TextSpan(
+                    text: ' / $total',
+                    style: const TextStyle(color: EditorTheme.muted),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Next image (D / →)',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_right_rounded, size: 22),
+              color: enabled ? EditorTheme.text : EditorTheme.muted,
+              onPressed: enabled ? onNext : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

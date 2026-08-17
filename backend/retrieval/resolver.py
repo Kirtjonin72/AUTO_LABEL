@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import logging
+import ipaddress
 import shutil
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
 from backend.config import (
     MINING_DOWNLOAD_TIMEOUT,
+    MINING_MAX_DOWNLOAD_BYTES,
     MINING_DOWNLOAD_WORKERS,
     WIKIMEDIA_DOWNLOAD_WORKERS,
     WIKIMEDIA_MAX_CONCURRENT_DOWNLOADS,
@@ -24,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 _MAX_DOWNLOAD_ATTEMPTS = 5
+_MAX_REDIRECTS = 10
 _DOWNLOAD_CLIENT: httpx.Client | None = None
 _DOWNLOAD_CLIENT_LOCK = threading.Lock()
 
@@ -44,12 +49,77 @@ def _download_client() -> httpx.Client:
                 max_keepalive_connections=max(4, pool),
             )
             _DOWNLOAD_CLIENT = httpx.Client(
-                follow_redirects=True,
+                follow_redirects=False,
                 timeout=timeout,
                 limits=limits,
                 headers=mining_request_headers(),
+                trust_env=False,
             )
         return _DOWNLOAD_CLIENT
+
+
+@dataclass(frozen=True)
+class _PinnedRemoteRequest:
+    url: str
+    host_header: str
+    sni_hostname: str
+
+
+def _is_public_address(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    effective_ip = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+    effective_ip = effective_ip or ip
+    return not (
+        effective_ip.is_loopback
+        or effective_ip.is_private
+        or effective_ip.is_link_local
+        or effective_ip.is_multicast
+        or effective_ip.is_reserved
+        or effective_ip.is_unspecified
+        or not effective_ip.is_global
+    )
+
+
+def _validate_remote_url(url: str) -> _PinnedRemoteRequest:
+    """Validate a remote URL and pin it to one public DNS result."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError("Only HTTP and HTTPS URLs are allowed")
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        raise ValueError("URL must contain a valid host without credentials")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("URL contains an invalid port") from exc
+
+    try:
+        addresses = list(
+            dict.fromkeys(
+                item[4][0]
+                for item in socket.getaddrinfo(
+                    parsed.hostname,
+                    port or (443 if parsed.scheme.lower() == "https" else 80),
+                    type=socket.SOCK_STREAM,
+                )
+            )
+        )
+    except socket.gaierror as exc:
+        raise ValueError("URL host could not be resolved") from exc
+    if not addresses:
+        raise ValueError("URL host could not be resolved")
+
+    for address in addresses:
+        if not _is_public_address(address):
+            raise ValueError("URL resolves to a non-public network address")
+
+    pinned_address = addresses[0]
+    pinned_host = f"[{pinned_address}]" if ":" in pinned_address else pinned_address
+    pinned_url = parsed._replace(netloc=f"{pinned_host}:{port}" if port else pinned_host)
+    return _PinnedRemoteRequest(
+        url=pinned_url.geturl(),
+        host_header=parsed.netloc,
+        sni_hostname=parsed.hostname,
+    )
 
 
 def resolve_reference(
@@ -166,6 +236,7 @@ def _download_url(url: str, dest: Path, *, use_wikimedia_governor: bool = False)
     client = _download_client()
     governor = get_governor() if use_wikimedia_governor else None
     last_error: Exception | None = None
+    _purge(dest)
 
     for attempt in range(_MAX_DOWNLOAD_ATTEMPTS):
         acquired = False
@@ -173,23 +244,60 @@ def _download_url(url: str, dest: Path, *, use_wikimedia_governor: bool = False)
             governor.acquire_download()
             acquired = True
         try:
-            response = client.get(url)
-            if response.status_code == 429:
-                if governor is not None:
-                    governor.record_429(response)
-                else:
-                    time.sleep(5.0)
-                last_error = httpx.HTTPStatusError(
-                    "429 Too Many Requests",
-                    request=response.request,
-                    response=response,
-                )
-                continue
-            response.raise_for_status()
-            content = response.content
-            if len(content) < 1024:
-                raise ValueError("Downloaded image is too small")
-            dest.write_bytes(content)
+            current_url = url
+            for redirect_count in range(_MAX_REDIRECTS + 1):
+                pinned = _validate_remote_url(current_url)
+                with client.stream(
+                    "GET",
+                    pinned.url,
+                    headers={
+                        "Host": pinned.host_header,
+                        "Connection": "close",
+                    },
+                    extensions={"sni_hostname": pinned.sni_hostname},
+                    follow_redirects=False,
+                ) as response:
+                    if response.status_code == 429:
+                        if governor is not None:
+                            governor.record_429(response)
+                        else:
+                            time.sleep(5.0)
+                        raise httpx.HTTPStatusError(
+                            "429 Too Many Requests",
+                            request=response.request,
+                            response=response,
+                        )
+                    if response.is_redirect:
+                        location = response.headers.get("location")
+                        if not location:
+                            response.raise_for_status()
+                        if redirect_count >= _MAX_REDIRECTS:
+                            raise ValueError("Too many download redirects")
+                        current_url = urljoin(current_url, location)
+                        continue
+
+                    response.raise_for_status()
+                    content_length = response.headers.get("content-length")
+                    if content_length is not None:
+                        try:
+                            declared_size = int(content_length)
+                        except ValueError as exc:
+                            raise ValueError("Invalid Content-Length header") from exc
+                        if declared_size > MINING_MAX_DOWNLOAD_BYTES:
+                            raise ValueError("Downloaded image exceeds the size limit")
+
+                    downloaded = 0
+                    with dest.open("wb") as output:
+                        for chunk in response.iter_bytes():
+                            downloaded += len(chunk)
+                            if downloaded > MINING_MAX_DOWNLOAD_BYTES:
+                                raise ValueError("Downloaded image exceeds the size limit")
+                            output.write(chunk)
+                    if downloaded < 1024:
+                        raise ValueError("Downloaded image is too small")
+                    break
+            else:
+                raise ValueError("Too many download redirects")
             if governor is not None:
                 governor.record_success()
             return
@@ -202,6 +310,7 @@ def _download_url(url: str, dest: Path, *, use_wikimedia_governor: bool = False)
             raise
         except Exception as exc:
             last_error = exc
+            _purge(dest)
             if attempt >= _MAX_DOWNLOAD_ATTEMPTS - 1:
                 raise
         finally:

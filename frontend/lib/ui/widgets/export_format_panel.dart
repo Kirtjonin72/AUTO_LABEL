@@ -199,7 +199,8 @@ class _ExportFormatPanelState extends State<ExportFormatPanel> {
     final state = context.watch<AppStateProvider>();
     final running = state.isRunningAgent || state.syncingExports;
     final inEditor = state.workspace == AppWorkspace.editor;
-    final options = AppConstants.exportFormatsForPipelineMode(state.pipelineMode);
+    final options =
+        AppConstants.exportFormatsForPipelineMode(state.pipelineMode);
     final selected = state.exportFormats.toSet();
 
     final formatTiles = inEditor
@@ -207,13 +208,16 @@ class _ExportFormatPanelState extends State<ExportFormatPanel> {
             context,
             options: options,
             existing: state.existingExportFormats,
-            buildFormatTile: (format) => buildFormatTile(format, running, selected),
+            buildFormatTile: (format) =>
+                buildFormatTile(format, running, selected),
             buildExportedFormatTile: (format) =>
                 buildExportedFormatTile(format, running),
             buildSectionTitle: buildSectionTitle,
             compact: compact,
           )
-        : options.map((format) => buildFormatTile(format, running, selected)).toList();
+        : options
+            .map((format) => buildFormatTile(format, running, selected))
+            .toList();
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -260,7 +264,8 @@ List<Widget> _buildEditorFormatSections(
   required bool compact,
 }) {
   final exported = options.where(existing.contains).toList();
-  final pending = options.where((format) => !existing.contains(format)).toList();
+  final pending =
+      options.where((format) => !existing.contains(format)).toList();
   final widgets = <Widget>[];
 
   if (exported.isNotEmpty) {

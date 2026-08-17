@@ -33,8 +33,7 @@ class RuntimeBootstrapService {
       return null;
     }
     try {
-      final json =
-          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       return InstalledRuntimeInfo.fromJson(json);
     } catch (_) {
       return null;
@@ -42,14 +41,83 @@ class RuntimeBootstrapService {
   }
 
   Future<bool> isRuntimeReady(RuntimeManifest manifest) async {
-    final installed = readInstalled();
-    if (installed == null || installed.version != manifest.version) {
+    try {
+      await requireValidInstalledRuntime(manifest);
+      return true;
+    } catch (_) {
       return false;
     }
-    final exe = ProjectPaths.runtimeBackendExecutable(
-      variantFolder: installed.folder,
+  }
+
+  Future<String> requireValidInstalledRuntime(
+    RuntimeManifest manifest, {
+    InstalledRuntimeInfo? installed,
+    String? runtimeRoot,
+  }) async {
+    final metadata = installed ?? readInstalled();
+    if (metadata == null) {
+      throw StateError('Runtime installation metadata is missing or invalid.');
+    }
+    if (manifest.version.isEmpty || metadata.version != manifest.version) {
+      throw StateError(
+          'Runtime installation version does not match this release.');
+    }
+
+    final package = manifest.packageFor(metadata.variantId);
+    if (package == null ||
+        package.id != metadata.variantId ||
+        package.folder != metadata.folder) {
+      throw StateError(
+          'Runtime installation variant does not match the manifest.');
+    }
+    _requireSha256(package.sha256, 'package');
+    _requireSha256(package.executableSha256, 'backend executable');
+    if (metadata.sha256 != package.sha256 ||
+        metadata.executableSha256 != package.executableSha256) {
+      throw StateError(
+          'Runtime installation hashes do not match the manifest.');
+    }
+    if (!_isSafeFolderName(metadata.folder)) {
+      throw StateError('Runtime installation folder is unsafe.');
+    }
+
+    final root = Directory(runtimeRoot ?? ProjectPaths.runtimeRoot());
+    if (!root.existsSync()) {
+      throw StateError('Runtime installation folder does not exist.');
+    }
+    final canonicalRoot = await root.resolveSymbolicLinks();
+    final variant = Directory(p.join(canonicalRoot, metadata.folder));
+    if (!variant.existsSync()) {
+      throw StateError('Runtime installation variant folder does not exist.');
+    }
+    final canonicalVariant = await variant.resolveSymbolicLinks();
+    if (!_isContained(canonicalRoot, canonicalVariant)) {
+      throw StateError('Runtime installation folder escapes the runtime root.');
+    }
+
+    final executable = File(
+      p.join(
+        canonicalVariant,
+        ProjectPaths.bundledBackendDirName,
+        Platform.isWindows
+            ? '${ProjectPaths.bundledBackendExeName}.exe'
+            : ProjectPaths.bundledBackendExeName,
+      ),
     );
-    return exe != null;
+    if (!executable.existsSync()) {
+      throw StateError('Runtime backend executable is missing.');
+    }
+    final canonicalExecutable = await executable.resolveSymbolicLinks();
+    if (!_isContained(canonicalRoot, canonicalExecutable)) {
+      throw StateError('Runtime backend executable escapes the runtime root.');
+    }
+
+    final digest =
+        await sha256.bind(File(canonicalExecutable).openRead()).first;
+    if (digest.toString() != package.executableSha256) {
+      throw StateError('Runtime backend executable checksum mismatch.');
+    }
+    return canonicalExecutable;
   }
 
   Future<InstalledRuntimeInfo> ensureRuntime({
@@ -82,6 +150,11 @@ class RuntimeBootstrapService {
       statusMessage = 'Setting up AUTOLABEL...';
     }
 
+    _requireSha256(selected.sha256, 'package');
+    _requireSha256(selected.executableSha256, 'backend executable');
+    if (!_isSafeFolderName(selected.folder)) {
+      throw StateError('Runtime manifest contains an unsafe folder name.');
+    }
     onProgress?.call(message: statusMessage, progress: 0);
 
     final zipPath = await _resolveZipPath(selected, onProgress: onProgress);
@@ -107,12 +180,18 @@ class RuntimeBootstrapService {
         'Runtime extraction failed: backend executable not found.',
       );
     }
+    await _verifyFileSha256(
+      exe,
+      selected.executableSha256,
+      'Runtime backend executable',
+    );
 
     final installed = InstalledRuntimeInfo(
       variantId: selected.id,
       folder: selected.folder,
       version: manifest.version,
       sha256: selected.sha256,
+      executableSha256: selected.executableSha256,
       device: selected.id == 'cuda-cu126' ? 'cuda' : 'cpu',
     );
 
@@ -231,7 +310,8 @@ class RuntimeBootstrapService {
     for (var i = 0; i < totalParts; i++) {
       final name = package.partFilenames[i];
       if (package.url.isEmpty) {
-        throw StateError('Missing download URL for runtime package ${package.filename}');
+        throw StateError(
+            'Missing download URL for runtime package ${package.filename}');
       }
       final base = package.url.substring(0, package.url.lastIndexOf('/'));
       final resolvedUrl = '$base/$name';
@@ -303,7 +383,8 @@ class RuntimeBootstrapService {
           final location = response.headers.value(HttpHeaders.locationHeader);
           await response.drain<void>();
           if (location == null || location.isEmpty) {
-            throw HttpException('Redirect without Location header for $currentUrl');
+            throw HttpException(
+                'Redirect without Location header for $currentUrl');
           }
           currentUrl = currentUrl.resolve(location);
           continue;
@@ -352,16 +433,44 @@ class RuntimeBootstrapService {
     }
   }
 
-
   Future<void> _verifySha256(String zipPath, String expectedSha256) async {
-    if (expectedSha256.isEmpty) {
-      return;
-    }
-    final bytes = await File(zipPath).readAsBytes();
-    final digest = sha256.convert(bytes).toString();
+    _requireSha256(expectedSha256, 'package');
+    await _verifyFileSha256(zipPath, expectedSha256, 'Runtime package');
+  }
+
+  Future<void> _verifyFileSha256(
+    String path,
+    String expectedSha256,
+    String label,
+  ) async {
+    final digest = (await sha256.bind(File(path).openRead()).first).toString();
     if (digest != expectedSha256) {
       throw StateError(
-        'Runtime package checksum mismatch.\nExpected: $expectedSha256\nGot: $digest',
+        '$label checksum mismatch.\nExpected: $expectedSha256\nGot: $digest',
+      );
+    }
+  }
+
+  static bool _isSafeFolderName(String folder) {
+    return folder.isNotEmpty &&
+        !p.isAbsolute(folder) &&
+        p.basename(folder) == folder &&
+        folder != '.' &&
+        folder != '..';
+  }
+
+  static bool _isContained(String root, String candidate) {
+    final normalizedRoot = p.normalize(p.absolute(root));
+    final normalizedCandidate = p.normalize(p.absolute(candidate));
+    return normalizedCandidate == normalizedRoot ||
+        p.isWithin(normalizedRoot, normalizedCandidate);
+  }
+
+  static void _requireSha256(String value, String label) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+      throw StateError(
+        'Runtime manifest has no valid SHA-256 for the $label. '
+        'Rebuild or reinstall this release.',
       );
     }
   }

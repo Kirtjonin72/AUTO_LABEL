@@ -15,7 +15,10 @@ AUTOLABEL/
 └── docs/             → This guide
 ```
 
-**General flow:** Flutter starts the Python backend, connects via WebSocket to `127.0.0.1:8765`, and sends commands (label, edit, download images, install models).
+**General flow:** Flutter starts the Python backend, connects to
+`127.0.0.1:8765`, and sends authenticated, correlated commands (label, edit,
+download images, install models). The normal launch creates one in-memory
+backend token; manual development can supply the same token to both processes.
 
 ---
 
@@ -76,8 +79,9 @@ AUTOLABEL/
 | File | Purpose |
 |------|---------|
 | `services/backend_process_manager.dart` | Spawns and monitors Python (`python -m backend.main`). |
-| `services/websocket_service.dart` | WebSocket client: request/response RPC + streams (agent, pipeline, model download). |
-| `services/runtime_bootstrap_service.dart` | Downloads/extracts packaged runtimes when missing. |
+| `services/local_backend_auth.dart` | Reuses `AUTOLABEL_BACKEND_TOKEN` from `Platform.environment`, or generates a secure per-launch token; creates request IDs. |
+| `services/websocket_service.dart` | Authenticated WebSocket client: correlated request/response RPC + one-off job streams (agent, pipeline, model download). |
+| `services/runtime_bootstrap_service.dart` | Downloads/safely extracts packaged runtimes and verifies archive and executable SHA-256 hashes. |
 | `services/gpu_detection_service.dart` | Detects NVIDIA GPU for CUDA runtime selection. |
 | `services/folder_picker_service.dart` | Native folder picker dialogs. |
 
@@ -164,7 +168,7 @@ AUTOLABEL/
 
 | File | Purpose |
 |------|---------|
-| `server/app.py` | FastAPI app: `/health`, mining contact, WebSocket `/ws`. |
+| `server/app.py` | FastAPI app: local token auth (loopback-only origins), `/health`, mining contact, WebSocket `/ws`. |
 | `server/ws_handlers.py` | **WebSocket command router.** Dispatches engine, projects, annotations, streaming (agent, pipeline, model download). |
 | `server/service_container.py` | DI container: AI factory, project, annotation, agent, pipeline services. |
 
@@ -210,7 +214,7 @@ AUTOLABEL/
 |------|---------|
 | `services/agent_service.py` | Web download agent: search, CLIP filter, optional labeling. |
 | `services/pipeline_service.py` | Labels a folder with the configured pipeline. |
-| `services/annotation_service.py` | Annotation CRUD, dataset, categories, brush masks. |
+| `services/annotation_service.py` | Annotation CRUD, dataset, categories, brush masks, safe image resolution and manifest sync. |
 | `services/annotation_store.py` | JSON persistence of per-image annotations. |
 | `services/project_service.py` | Project CRUD in `user_data/projects/`. |
 | `services/project_storage.py` | Read/write `project.json`. |
@@ -229,12 +233,11 @@ AUTOLABEL/
 | File | Purpose |
 |------|---------|
 | `pipelines/detection.py` | Florence-2 boxes only. |
-| `pipelines/instance.py` | Instances: boxes + SAM masks. |
-| `pipelines/semantic.py` | Semantic map per stuff class. |
 | `pipelines/panoptic.py` | Combines stuff + things into panoptic layers. |
 | `pipelines/categories.py` | Parses prompts → categories with ids. |
 | `pipelines/prompts.py` | Class name normalization. |
 | `pipelines/detection_prompts.py` | Florence prompt construction. |
+| `pipelines/prompt_segmentation.py` | Instance and semantic pipelines plus their shared prompt-segmentation loop. |
 | `pipelines/io.py` | Image I/O for pipelines. |
 
 ### Label export
@@ -278,15 +281,76 @@ AUTOLABEL/
 | File | Purpose |
 |------|---------|
 | `utils/ai_executor.py` | Single thread for PyTorch/CUDA (avoids Windows crashes). |
+| `utils/path_safety.py` | Validates project IDs/basenames and enforces canonical containment under allowed roots. |
 
 ---
 
 ## Important conventions
 
 1. **No silent model download during labeling.** Missing model → clear error → Models tab → Install.
-2. **Two WebSocket patterns:** one persistent (editor RPC), ephemeral streams (agent/pipeline/download).
-3. **SAM 3 is Create/pipeline only;** editor uses SAM 2 point clicks.
-4. **Wikimedia email** required for web download; stored in `user_data/.env`.
+2. **Per-launch local authentication:** protected HTTP requests and every
+   WebSocket upgrade carry `X-Autolabel-Token`. Flutter generates the token
+   once unless `Platform.environment['AUTOLABEL_BACKEND_TOKEN']` is non-empty.
+3. **Correlated envelopes:** requests are
+   `{request_id, command, payload}`; direct responses and every streamed event
+   echo `request_id`, including stable error envelopes.
+4. **Two WebSocket patterns:** one persistent (editor RPC), ephemeral streams (agent/pipeline/download).
+5. **SAM 3 is Create/pipeline only;** editor uses SAM 2 point clicks.
+6. **Wikimedia email** required for web download; stored in `user_data/.env`.
+
+## Security, limits, and dependencies
+
+- Project IDs accept only 12 lowercase hex characters. Request file names must
+  be basenames. Paths derived under a managed root are canonicalized and must
+  remain inside it even through symlinks.
+- Remote URLs are HTTP(S)-only, cannot contain credentials, must resolve to
+  public addresses, and are revalidated at every redirect (maximum 10).
+  Downloads stream to disk and partial files are removed on failure.
+- `WEBSOCKET_MAX_MESSAGE_BYTES` defaults to 1 MiB (minimum 1 KiB).
+  `MINING_MAX_DOWNLOAD_BYTES` defaults to 50 MiB (minimum 1 KiB), and
+  `MINING_DOWNLOAD_TIMEOUT` defaults to 20 seconds (minimum 5).
+- Dataset pages are capped at 500. Brush masks are capped at 32,768 pixels per
+  side and 100,000,000 pixels total. One global resource-intensive job may run
+  at once; competing agent/pipeline/model-download jobs receive `JOB_BUSY`.
+- Runtime archives are SHA-256 checked before extraction. Safe canonical
+  runtime paths and the backend executable's separate manifest hash are checked
+  after installation and again before launch.
+- Python 3.12 direct dependencies are pinned in `requirements.txt` and
+  `requirements-dev.txt` and constrained as a verified set by
+  `constraints.txt`. PyTorch/torchvision and Windows Triton remain
+  platform-specific.
+
+## Manual development startup
+
+Run `backend/setup_env.ps1` once. For the usual flow, run
+`frontend/run_windows.ps1`; Flutter generates a token and starts Python.
+For two manual terminals, set the same non-empty token in each:
+
+```powershell
+# Terminal 1, repository root
+$env:AUTOLABEL_BACKEND_TOKEN = "replace-with-a-long-random-development-token"
+. .\backend\.venv\Scripts\Activate.ps1
+python -m backend.main
+
+# Terminal 2
+cd frontend
+$env:AUTOLABEL_BACKEND_TOKEN = "replace-with-a-long-random-development-token"
+flutter run -d windows
+```
+
+## Tests and repository review
+
+Backend coverage includes `test_local_auth_and_envelopes.py`,
+`test_path_safety.py`, `test_project_service_security.py`,
+`test_network_resource_hardening.py`, and `test_refactor_helpers.py`. Flutter
+coverage includes local auth, correlated ephemeral streams, and runtime
+bootstrap/integrity tests.
+
+The Tools workspace currently contains only future-utility placeholder copy.
+Legal notices and bundled third-party licenses live in the separate Legal
+workspace. A repository-wide import/reference review found no dead Python or
+Dart source modules and no dead Flutter platform files, so no source or
+platform files were removed.
 
 ---
 

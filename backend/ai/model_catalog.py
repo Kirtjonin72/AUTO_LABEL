@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from typing import Any
 
 from backend.ai.loaders.sam2 import is_sam2_checkpoint_installed, sam2_catalog_label
 from backend.ai.loaders.sam3 import is_sam3_checkpoint_installed
+from backend.ai.model_errors import ModelNotInstalledError
 from backend.ai.registry import FLORENCE_MODELS, SAM2_MODELS, SAM3_MODELS, FlorenceSpec
 from backend.config import CHECKPOINTS_DIR, HF_CACHE_DIR, HF_TOKEN, RETRIEVAL_CLIP_MODEL
 
@@ -21,14 +23,12 @@ CLIP_MODEL_ID = "clip-retrieval"
 # SAM 3.1: detect local checkpoints only; in-app download disabled for now.
 SAM3_DOWNLOAD_ENABLED = False
 
-from backend.ai.model_errors import ModelNotInstalledError
-
 _FLORENCE_LABELS = {
     "florence-2-base": "Florence-2 Base",
     "florence-2-large": "Florence-2 Large",
 }
 
-_HF_WEIGHT_CANDIDATES = ("model.safetensors", "pytorch_model.bin")
+_HF_WEIGHT_PATTERNS = ("model*.safetensors", "pytorch_model*.bin")
 _MIN_HF_WEIGHT_BYTES = 1_000_000
 
 
@@ -144,41 +144,97 @@ def _hf_cached_file_path(repo_id: str, filename: str, cache_dir: Path) -> Path |
         return None
 
 
-def _is_hf_model_cached(repo_id: str) -> bool:
-    for cache_dir in _hf_cache_dirs():
-        if _hf_cached_file_path(repo_id, "config.json", cache_dir) is None:
-            continue
-        for weight_name in _HF_WEIGHT_CANDIDATES:
-            weight = _hf_cached_file_path(repo_id, weight_name, cache_dir)
-            if weight is not None and weight.stat().st_size >= _MIN_HF_WEIGHT_BYTES:
+def _snapshot_candidates(repo_id: str, cache_dir: Path) -> list[Path]:
+    """Return likely snapshot directories in preferred-revision order."""
+    repo_dir = _hf_repo_cache_folder(repo_id, cache_dir)
+    snapshots_dir = repo_dir / "snapshots"
+    candidates: list[Path] = []
+
+    cached_config = _hf_cached_file_path(repo_id, "config.json", cache_dir)
+    if cached_config is not None:
+        candidates.append(cached_config.parent)
+
+    main_ref = repo_dir / "refs" / "main"
+    try:
+        revision = main_ref.read_text(encoding="utf-8").strip()
+    except OSError:
+        revision = ""
+    if revision:
+        candidates.append(snapshots_dir / revision)
+
+    try:
+        snapshots = sorted(
+            (path for path in snapshots_dir.iterdir() if path.is_dir()),
+            key=lambda path: path.stat().st_mtime_ns,
+            reverse=True,
+        )
+    except OSError:
+        snapshots = []
+    candidates.extend(snapshots)
+
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        absolute = candidate.absolute()
+        if absolute not in seen:
+            seen.add(absolute)
+            unique.append(absolute)
+    return unique
+
+
+def _complete_hf_snapshot(snapshot_dir: Path) -> bool:
+    config_path = snapshot_dir / "config.json"
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(config, dict) or not config:
+        return False
+
+    for pattern in _HF_WEIGHT_PATTERNS:
+        try:
+            weights = snapshot_dir.glob(pattern)
+            if any(
+                weight.is_file() and weight.stat().st_size >= _MIN_HF_WEIGHT_BYTES
+                for weight in weights
+            ):
                 return True
+        except OSError:
+            continue
     return False
 
 
+def resolve_hf_snapshot(repo_id: str) -> Path | None:
+    """Find a complete local snapshot across release and legacy HF caches."""
+    for cache_dir in _hf_cache_dirs():
+        for snapshot_dir in _snapshot_candidates(repo_id, cache_dir):
+            if _complete_hf_snapshot(snapshot_dir):
+                return snapshot_dir
+    return None
+
+
+def _is_hf_model_cached(repo_id: str) -> bool:
+    return resolve_hf_snapshot(repo_id) is not None
+
+
 def _remove_partial_hf_repo(repo_id: str, cache_dir: Path) -> None:
-    for root in _hf_cache_dirs():
-        folder = _hf_repo_cache_folder(repo_id, root)
-        if folder.is_dir():
-            shutil.rmtree(folder, ignore_errors=True)
-            logger.info("Removed partial Hugging Face cache for %s at %s", repo_id, folder)
+    folder = _hf_repo_cache_folder(repo_id, cache_dir)
+    if folder.is_dir():
+        shutil.rmtree(folder, ignore_errors=True)
+        logger.info("Removed partial Hugging Face cache for %s at %s", repo_id, folder)
 
 
 def _hf_cache_size_bytes(repo_id: str) -> int | None:
     """Size of one cached snapshot only — avoids scan_cache_dir() on every list."""
     try:
-        for cache_dir in _hf_cache_dirs():
-            for weight_name in _HF_WEIGHT_CANDIDATES:
-                cached_path = _hf_cached_file_path(repo_id, weight_name, cache_dir)
-                if cached_path is None:
-                    continue
-                snapshot_dir = cached_path.resolve().parent
-                total = sum(
-                    file.stat().st_size
-                    for file in snapshot_dir.rglob("*")
-                    if file.is_file()
-                )
-                if total > 0:
-                    return total
+        snapshot_dir = resolve_hf_snapshot(repo_id)
+        if snapshot_dir is None:
+            return None
+        total = sum(
+            file.stat().st_size for file in snapshot_dir.rglob("*") if file.is_file()
+        )
+        if total > 0:
+            return total
         return None
     except Exception:
         return None

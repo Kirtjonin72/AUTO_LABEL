@@ -75,7 +75,9 @@ class EngineConfigPanel extends StatelessWidget {
       if (!detectionModelItems.contains(storedDetection)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (context.mounted) {
-            context.read<AppStateProvider>().setDetectionModel('florence-2-base');
+            context
+                .read<AppStateProvider>()
+                .setDetectionModel('florence-2-base');
           }
         });
       }

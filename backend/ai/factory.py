@@ -115,6 +115,24 @@ class AIEngineFactory:
         self._sam3.load()
         return self._sam3
 
+    def preload_labeling_models(self, pipeline_mode: str) -> None:
+        """Load every model needed by a labeling run before image processing."""
+        if pipeline_mode == "detection":
+            self.get_florence()
+            return
+
+        model_id = self._config.segmentation_model
+        if is_sam3_model(model_id):
+            self.get_sam3()
+            return
+        if is_sam2_model(model_id):
+            self.get_florence()
+            self.get_sam2()
+            return
+        raise RuntimeError(
+            f"{pipeline_mode.capitalize()} pipeline requires a segmentation model"
+        )
+
     def _resolve_device(self) -> str:
         if self._config.device == "cuda" and torch.cuda.is_available():
             return "cuda"

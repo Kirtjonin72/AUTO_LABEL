@@ -77,8 +77,7 @@ class AnnotationPathCache {
       }
     }
 
-    if (!path.getBounds().isEmpty &&
-        BrushStrokePainter.isValidMaskPath(path)) {
+    if (!path.getBounds().isEmpty && BrushStrokePainter.isValidMaskPath(path)) {
       _pathsById[annotation.id] = path;
       _signatureById[annotation.id] = signature;
     }

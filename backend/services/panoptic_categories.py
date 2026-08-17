@@ -5,6 +5,7 @@ from typing import Any
 
 from backend.config import PROJECTS_DIR
 from backend.services.pipeline_mode import normalize_pipeline_mode
+from backend.utils.path_safety import safe_join_under_root, validate_project_id
 
 
 def resolve_pipeline_mode(
@@ -17,7 +18,8 @@ def resolve_pipeline_mode(
         return normalize_pipeline_mode(raw)
     if not project_id:
         return None
-    project_file = PROJECTS_DIR / project_id / "project.json"
+    project_dir = safe_join_under_root(PROJECTS_DIR, validate_project_id(project_id))
+    project_file = safe_join_under_root(project_dir, "project.json")
     if not project_file.is_file():
         return None
     try:

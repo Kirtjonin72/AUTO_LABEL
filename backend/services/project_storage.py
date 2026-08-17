@@ -4,13 +4,7 @@ import shutil
 from pathlib import Path
 
 from backend.services.dataset_paths import DatasetPaths
-
-
-def _same_file(left: Path, right: Path) -> bool:
-    try:
-        return left.resolve() == right.resolve()
-    except OSError:
-        return False
+from backend.utils.path_safety import paths_equal
 
 
 def purge_stray_annotations(paths: DatasetPaths) -> list[str]:
@@ -27,7 +21,7 @@ def purge_stray_annotations(paths: DatasetPaths) -> list[str]:
     for candidate in candidates:
         if not candidate.is_file():
             continue
-        if _same_file(candidate, master):
+        if paths_equal(candidate, master):
             continue
         try:
             candidate.unlink()
@@ -55,7 +49,7 @@ def migrate_stray_annotations(paths: DatasetPaths) -> bool:
         candidate = folder / "annotations.json"
         if not candidate.is_file():
             continue
-        if _same_file(candidate, master):
+        if paths_equal(candidate, master):
             continue
         shutil.copy2(candidate, master)
         candidate.unlink()

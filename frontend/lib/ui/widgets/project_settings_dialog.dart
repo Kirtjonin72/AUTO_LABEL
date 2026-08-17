@@ -115,7 +115,8 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
       SnackBar(
         content: Text(_feedback!),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: updated != null ? null : Theme.of(context).colorScheme.error,
+        backgroundColor:
+            updated != null ? null : Theme.of(context).colorScheme.error,
       ),
     );
   }
@@ -125,9 +126,8 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
     final imagesLabel = _project.hasImagesDir && _project.imagesDir.isNotEmpty
         ? _project.imagesDir
         : 'Not set';
-    final exportLabel = _project.exportDir.isNotEmpty
-        ? _project.exportDir
-        : 'Not set';
+    final exportLabel =
+        _project.exportDir.isNotEmpty ? _project.exportDir : 'Not set';
     final coverPath = _project.coverPath;
 
     return AlertDialog(

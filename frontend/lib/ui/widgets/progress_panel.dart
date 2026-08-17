@@ -13,8 +13,8 @@ class ProgressPanel extends StatelessWidget {
     final progress = state.progress;
     final error = progress.message?.trim();
     final detail = progress.detail?.trim();
-    final isActive =
-        progress.phase == AgentPhase.mining || progress.phase == AgentPhase.labeling;
+    final isActive = progress.phase == AgentPhase.mining ||
+        progress.phase == AgentPhase.labeling;
     final isCompleted = progress.phase == AgentPhase.completed;
 
     final Widget statusLine;

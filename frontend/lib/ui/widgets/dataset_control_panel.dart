@@ -53,7 +53,9 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
 
   void _syncFolderController(AppStateProvider state) {
     final folder = _datasetFolder(state);
-    if (folder != null && folder.isNotEmpty && _folderController.text != folder) {
+    if (folder != null &&
+        folder.isNotEmpty &&
+        _folderController.text != folder) {
       _folderController.text = folder;
     }
   }
@@ -278,8 +280,7 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onChanged: running
                           ? null
-                          : (clipOn) =>
-                              state.setMiningTurboEnabled(!clipOn),
+                          : (clipOn) => state.setMiningTurboEnabled(!clipOn),
                     ),
                   ],
                 ),
@@ -392,7 +393,7 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                 onChanged: state.setPrompt,
               ),
             ],
-              if (state.showLabelingConfig) ...[
+            if (state.showLabelingConfig) ...[
               const SizedBox(height: 20),
               _sectionHeader(context, 'Labeling'),
               PipelinePromptFields(
@@ -410,9 +411,8 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _canRun(state)
-                        ? () => _runPrimaryAction(state)
-                        : null,
+                    onPressed:
+                        _canRun(state) ? () => _runPrimaryAction(state) : null,
                     icon: running
                         ? const SizedBox(
                             width: 18,

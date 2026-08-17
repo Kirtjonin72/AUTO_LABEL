@@ -23,6 +23,11 @@ from backend.services.pipeline_mode import (
 )
 from backend.services.panoptic_categories import initial_panoptic_annotations_info
 from backend.utils.image_io import list_sorted_images
+from backend.utils.path_safety import (
+    safe_join_under_root,
+    validate_file_name,
+    validate_project_id,
+)
 
 
 def _utc_now() -> str:
@@ -34,7 +39,8 @@ class ProjectService:
         PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 
     def _project_dir(self, project_id: str) -> Path:
-        return PROJECTS_DIR / project_id
+        validated_id = validate_project_id(project_id)
+        return safe_join_under_root(PROJECTS_DIR, validated_id)
 
     def _project_file(self, project_id: str) -> Path:
         return self._project_dir(project_id) / "project.json"
@@ -59,14 +65,16 @@ class ProjectService:
         raw = str(project.get("images_dir") or "").strip()
         if not raw:
             return None
-        return Path(raw)
+        # Legacy folder mode permits arbitrary user-selected locations. Resolve
+        # them canonically without restricting them to project storage.
+        return Path(raw).resolve(strict=False)
 
     def _resolve_export_dir(self, project: dict[str, Any], project_dir: Path) -> Path:
         raw = str(project.get("export_dir") or "").strip()
         if raw:
-            export_dir = Path(raw)
+            export_dir = Path(raw).resolve(strict=False)
         else:
-            export_dir = project_dir / "exports"
+            export_dir = safe_join_under_root(project_dir, "exports")
         export_dir.mkdir(parents=True, exist_ok=True)
         return export_dir
 
@@ -124,7 +132,7 @@ class ProjectService:
                 continue
             try:
                 projects.append(json.loads(project_file.read_text(encoding="utf-8")))
-            except (json.JSONDecodeError, KeyError):
+            except (json.JSONDecodeError, KeyError, ValueError):
                 continue
         return projects
 
@@ -329,7 +337,7 @@ class ProjectService:
             try:
                 project = json.loads(project_file.read_text(encoding="utf-8"))
                 projects.append(self._public_view(project))
-            except (json.JSONDecodeError, KeyError):
+            except (json.JSONDecodeError, KeyError, ValueError):
                 continue
 
         return {"type": "projects_list", "projects": projects}
@@ -416,7 +424,10 @@ class ProjectService:
         cover_path = None
         cover_revision = None
         if cover_file:
-            candidate = project_dir / str(cover_file)
+            candidate = safe_join_under_root(
+                project_dir,
+                validate_file_name(str(cover_file)),
+            )
             if candidate.is_file():
                 cover_path = str(candidate)
                 cover_revision = int(candidate.stat().st_mtime * 1000)

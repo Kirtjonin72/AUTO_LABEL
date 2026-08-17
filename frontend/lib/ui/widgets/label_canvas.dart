@@ -442,8 +442,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
       }
 
       if (_isBrush) {
-        final points =
-            _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
+        final points = _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
           widget.onSessionFinish?.call();
           setState(() {
@@ -465,8 +464,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
           widget.onSessionFinish?.call();
         }
       } else if (_isEraserBrush) {
-        final points =
-            _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
+        final points = _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
         if (points != null) {
           widget.onSessionFinish?.call();
           setState(() {

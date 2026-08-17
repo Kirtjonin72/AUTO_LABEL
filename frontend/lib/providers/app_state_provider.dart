@@ -13,6 +13,7 @@ import 'dart:ui';
 import 'package:autolabel/core/prompt_text.dart';
 import 'package:autolabel/core/category_colors.dart';
 import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/core/project_paths.dart';
 import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/models/dataset_image_source.dart';
@@ -28,7 +29,6 @@ import 'package:autolabel/models/retrieval_source.dart';
 import 'package:autolabel/services/backend_process_manager.dart';
 import 'package:autolabel/services/runtime_bootstrap_service.dart';
 import 'package:autolabel/services/websocket_service.dart';
-import 'package:autolabel/core/project_paths.dart';
 import 'package:autolabel/utils/annotation_hit_test.dart';
 import 'package:autolabel/ui/widgets/project_cover_image.dart';
 import 'package:flutter/foundation.dart';
@@ -40,7 +40,13 @@ class AppStateProvider extends ChangeNotifier {
     RuntimeBootstrapService? runtimeBootstrap,
   })  : _processManager = processManager ?? BackendProcessManager(),
         _webSocketService = webSocketService ?? BackendWebSocketService(),
-        _runtimeBootstrap = runtimeBootstrap ?? RuntimeBootstrapService();
+        _runtimeBootstrap = runtimeBootstrap ?? RuntimeBootstrapService() {
+    _bootstrapController = AppBootstrapController(
+      processManager: _processManager,
+      webSocketService: _webSocketService,
+      runtimeBootstrap: _runtimeBootstrap,
+    );
+  }
 
   static const _undoMax = 50;
   static const _annotationCacheMax = 128;
@@ -52,6 +58,7 @@ class AppStateProvider extends ChangeNotifier {
   final BackendProcessManager _processManager;
   final BackendWebSocketService _webSocketService;
   final RuntimeBootstrapService _runtimeBootstrap;
+  late final AppBootstrapController _bootstrapController;
 
   bool _initializing = true;
   bool _bootstrapIsFirstTimeSetup = false;
@@ -123,8 +130,10 @@ class AppStateProvider extends ChangeNotifier {
   bool _samProcessing = false;
   Offset? _pendingSamPoint;
   bool _strokeSessionActive = false;
+
   /// One undo snapshot per eraser stroke session (first delete in session).
   bool _strokeSessionUndoPushed = false;
+
   /// Blocks concurrent undo/redo while a restore is in flight.
   bool _editorBusy = false;
   bool _imageDeleteInFlight = false;
@@ -162,6 +171,7 @@ class AppStateProvider extends ChangeNotifier {
       _isRunningAgent && _progress.phase == AgentPhase.mining;
   bool get canStopLabeling =>
       _isRunningAgent && _progress.phase == AgentPhase.labeling;
+
   /// Editor is locked while folder labeling or web download+label runs.
   bool get isEditorBlocked {
     if (!_isRunningAgent) {
@@ -173,6 +183,7 @@ class AppStateProvider extends ChangeNotifier {
       _ => false,
     };
   }
+
   bool get agentStopPending => _agentStopPending;
   String? get statusMessage => _statusMessage;
   String? get editorToastMessage => _editorToastMessage;
@@ -203,6 +214,7 @@ class AppStateProvider extends ChangeNotifier {
     }
     return List<String>.from(AppConstants.pipelineModes);
   }
+
   List<String> get exportFormats => List.unmodifiable(_exportFormats);
   bool get labelImagesEnabled => _labelImagesEnabled;
   String get prompt => _prompt;
@@ -212,10 +224,10 @@ class AppStateProvider extends ChangeNotifier {
   bool get labelFolderAllImages => _labelFolderAllImages;
   int get labelFolderMaxImages => _labelFolderMaxImages;
   DatasetImageSource get datasetImageSource => _datasetImageSource;
-  bool get usesLocalFolder => _datasetImageSource == DatasetImageSource.localFolder;
+  bool get usesLocalFolder =>
+      _datasetImageSource == DatasetImageSource.localFolder;
   bool get usesWebSource => _datasetImageSource == DatasetImageSource.web;
-  bool get showLabelingConfig =>
-      usesLocalFolder || _labelImagesEnabled;
+  bool get showLabelingConfig => usesLocalFolder || _labelImagesEnabled;
   String? get inputFolder => _inputFolder;
   List<RetrievalSourceOption> get retrievalSources =>
       List.unmodifiable(_retrievalSources);
@@ -251,6 +263,7 @@ class AppStateProvider extends ChangeNotifier {
     final model = _engineConfig.segmentationModel;
     return model != null && model != 'none' && !model.startsWith('sam3');
   }
+
   bool get clipModelInstalled => isModelInstalled('clip-retrieval');
   bool get needsClipInstallHint =>
       usesWebSource && !_miningTurboEnabled && !clipModelInstalled;
@@ -291,7 +304,8 @@ class AppStateProvider extends ChangeNotifier {
     return null;
   }
 
-  String? validateRequiredModelsForWebDownload({required bool labelAfterDownload}) {
+  String? validateRequiredModelsForWebDownload(
+      {required bool labelAfterDownload}) {
     if (!_miningTurboEnabled && !clipModelInstalled) {
       return _missingModelMessage('clip-retrieval');
     }
@@ -300,6 +314,7 @@ class AppStateProvider extends ChangeNotifier {
     }
     return null;
   }
+
   bool get needsMiningContactEmail {
     if (!usesWebSource) {
       return false;
@@ -309,6 +324,7 @@ class AppStateProvider extends ChangeNotifier {
     }
     return orderedSelectedRetrievalSourceIds.contains('wikimedia');
   }
+
   String? get outputDir => _outputDir;
   String? get editorFolder => _editorFolder;
   AutolabelProject? get activeProject => _activeProject;
@@ -328,6 +344,7 @@ class AppStateProvider extends ChangeNotifier {
     }
     return _currentAnnotations;
   }
+
   List<EditorCategory> get editorCategories => _editorCategories;
   bool get editorPanopticMode => _activeProject?.pipelineMode == 'panoptic';
   Map<int, Color> get editorCategoryColors => {
@@ -338,10 +355,10 @@ class AppStateProvider extends ChangeNotifier {
   List<EditorCategory> get editorStuffCategories =>
       _editorCategories.where((category) => !category.isThing).toList();
   int get activeCategoryIndex => _activeCategoryIndex;
-  EditorCategory get activeCategory =>
-      _editorCategories.isEmpty
-          ? const EditorCategory(id: 1, name: 'object')
-          : _editorCategories[_activeCategoryIndex.clamp(0, _editorCategories.length - 1)];
+  EditorCategory get activeCategory => _editorCategories.isEmpty
+      ? const EditorCategory(id: 1, name: 'object')
+      : _editorCategories[
+          _activeCategoryIndex.clamp(0, _editorCategories.length - 1)];
   bool get editorReady => _editorReady;
   EditorAnnotationMode get editorAnnotationMode => _editorAnnotationMode;
   EditorInteractionTool get interactionTool => _interactionTool;
@@ -365,6 +382,7 @@ class AppStateProvider extends ChangeNotifier {
     final allowed = AppConstants.exportFormatsForPipelineMode(_pipelineMode);
     return _exportFormats.any(allowed.contains);
   }
+
   String get exportLabelsButtonLabel {
     if (_annotationCount <= 0) {
       return 'No labels to export';
@@ -376,7 +394,8 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   DatasetImage? get currentDatasetImage {
-    if (_selectedImageIndex < 0 || _selectedImageIndex >= _datasetImageSlots.length) {
+    if (_selectedImageIndex < 0 ||
+        _selectedImageIndex >= _datasetImageSlots.length) {
       return null;
     }
     return _datasetImageSlots[_selectedImageIndex];
@@ -535,7 +554,8 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  String? get _activeDatasetDir => _activeProject?.exportDir ?? _editorFolder ?? _outputDir;
+  String? get _activeDatasetDir =>
+      _activeProject?.exportDir ?? _editorFolder ?? _outputDir;
 
   String? get _activeExportDir {
     final project = _activeProject;
@@ -564,7 +584,9 @@ class AppStateProvider extends ChangeNotifier {
   Map<String, dynamic> _datasetPayload([Map<String, dynamic>? extras]) {
     final payload = _activeProject != null
         ? _activeProject!.toPayload()
-        : <String, dynamic>{if (_activeDatasetDir != null) 'output_dir': _activeDatasetDir};
+        : <String, dynamic>{
+            if (_activeDatasetDir != null) 'output_dir': _activeDatasetDir
+          };
     if (extras != null) {
       payload.addAll(extras);
     }
@@ -647,8 +669,7 @@ class AppStateProvider extends ChangeNotifier {
         }
         final previous = _modelInstallStatus[parsed.id];
         final inFlight = _modelDownloadsInFlight.contains(parsed.id);
-        final downloading =
-            inFlight || (previous?.downloading ?? false);
+        final downloading = inFlight || (previous?.downloading ?? false);
         _modelInstallStatus[parsed.id] = parsed.copyWith(
           downloading: downloading,
           progress: downloading ? previous?.progress : null,
@@ -882,7 +903,8 @@ class AppStateProvider extends ChangeNotifier {
       final response = await _webSocketService.listProjects();
       if (response['type'] == 'projects_list') {
         _projects = (response['projects'] as List<dynamic>? ?? const [])
-            .map((item) => AutolabelProject.fromJson(item as Map<String, dynamic>))
+            .map((item) =>
+                AutolabelProject.fromJson(item as Map<String, dynamic>))
             .toList();
       }
     } catch (_) {
@@ -914,7 +936,8 @@ class AppStateProvider extends ChangeNotifier {
         pipelineMode: pipelineMode,
       );
       if (response['type'] == 'error') {
-        _statusMessage = response['message'] as String? ?? 'Could not create project';
+        _statusMessage =
+            response['message'] as String? ?? 'Could not create project';
         notifyListeners();
         return false;
       }
@@ -951,7 +974,8 @@ class AppStateProvider extends ChangeNotifier {
         resetCover: resetCover,
       );
       if (response['type'] == 'error') {
-        _statusMessage = response['message'] as String? ?? 'Could not update project';
+        _statusMessage =
+            response['message'] as String? ?? 'Could not update project';
         notifyListeners();
         return null;
       }
@@ -1051,35 +1075,15 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final installRoot = ProjectPaths.projectRoot();
-      if (ProjectPaths.isThinReleaseInstall(installRoot)) {
-        final manifest = await _runtimeBootstrap.loadManifest();
-        final needsRuntimeInstall =
-            !(await _runtimeBootstrap.isRuntimeReady(manifest));
-        if (needsRuntimeInstall) {
-          _bootstrapIsFirstTimeSetup = true;
-          _statusMessage = 'Setting up AUTOLABEL...';
-        } else {
-          _statusMessage = 'Starting backend...';
-        }
-        notifyListeners();
-        if (needsRuntimeInstall) {
-          final installed = await _runtimeBootstrap.ensureRuntime(
-            onProgress: ({required message, progress}) {
-              _statusMessage = message;
-              _bootstrapProgress = progress;
-              notifyListeners();
-            },
-          );
-          _engineConfig = _engineConfig.copyWith(device: installed.device);
-        }
-      }
-
-      _statusMessage = 'Starting backend...';
-      _bootstrapProgress = null;
-      notifyListeners();
-
-      await _startBackend(reconnect: false);
+      _engineConfig = await _bootstrapController.start(
+        engineConfig: _engineConfig,
+        onUpdate: (update) {
+          _statusMessage = update.message;
+          _bootstrapProgress = update.progress;
+          _bootstrapIsFirstTimeSetup = update.isFirstTimeSetup;
+          notifyListeners();
+        },
+      );
       _statusMessage = 'Loading your workspace...';
       _backendReady = true;
       _initializing = false;
@@ -1090,10 +1094,7 @@ class AppStateProvider extends ChangeNotifier {
       unawaited(_syncEngineConfig());
       unawaited(refreshModelStatus());
     } catch (error) {
-      final installRoot = ProjectPaths.projectRoot();
-      final logHint = ProjectPaths.userFacingLogHint(installRoot);
-      _statusMessage =
-          'Could not start AUTOLABEL: $error\nSee log: $logHint';
+      _statusMessage = _bootstrapController.failureMessage(error);
       _initializing = false;
       _bootstrapIsFirstTimeSetup = false;
       _bootstrapProgress = null;
@@ -1160,7 +1161,8 @@ class AppStateProvider extends ChangeNotifier {
     if (workspace == AppWorkspace.editor && isEditorBlocked) {
       return;
     }
-    if (_workspace == AppWorkspace.editor && workspace == AppWorkspace.projects) {
+    if (_workspace == AppWorkspace.editor &&
+        workspace == AppWorkspace.projects) {
       _patchActiveProjectStatsFromEditor();
     }
     _workspace = workspace;
@@ -1178,9 +1180,7 @@ class AppStateProvider extends ChangeNotifier {
     }
     if (workspace == AppWorkspace.editor && _backendReady) {
       unawaited(refreshModelStatus());
-      if (_editorReady &&
-          _editorCategories.isEmpty &&
-          _annotationCount > 0) {
+      if (_editorReady && _editorCategories.isEmpty && _annotationCount > 0) {
         unawaited(_refreshEditorCategories());
       }
     }
@@ -1239,7 +1239,8 @@ class AppStateProvider extends ChangeNotifier {
 
     _pipelineMode = project.pipelineMode;
     _clampPipelineModeToProject();
-    _exportFormats = AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
+    _exportFormats =
+        AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
     if (project.exportDir.isNotEmpty) {
       _outputDir = project.exportDir;
     }
@@ -1255,7 +1256,8 @@ class AppStateProvider extends ChangeNotifier {
     }
     if (!allowed.contains(_pipelineMode)) {
       _pipelineMode = allowed.first;
-      _exportFormats = AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
+      _exportFormats =
+          AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
     }
   }
 
@@ -1339,7 +1341,8 @@ class AppStateProvider extends ChangeNotifier {
     final allowed = AppConstants.exportFormatsForPipelineMode(_pipelineMode);
     _existingExportFormats =
         formats.where(allowed.contains).toList(growable: false);
-    if (_workspace == AppWorkspace.editor && _existingExportFormats.isNotEmpty) {
+    if (_workspace == AppWorkspace.editor &&
+        _existingExportFormats.isNotEmpty) {
       final merged = <String>{
         ..._exportFormats,
         ..._existingExportFormats,
@@ -1370,7 +1373,8 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     if (_annotationCount <= 0) {
-      _flashEditorToast('No labels to export. Create annotations in the editor first.');
+      _flashEditorToast(
+          'No labels to export. Create annotations in the editor first.');
       notifyListeners();
       return;
     }
@@ -1384,9 +1388,8 @@ class AppStateProvider extends ChangeNotifier {
 
     _syncingExports = true;
     final wasUpdate = _hasExportedLabels;
-    _statusMessage = wasUpdate
-        ? 'Updating exported labels...'
-        : 'Exporting labels...';
+    _statusMessage =
+        wasUpdate ? 'Updating exported labels...' : 'Exporting labels...';
     notifyListeners();
 
     try {
@@ -1398,9 +1401,10 @@ class AppStateProvider extends ChangeNotifier {
         _statusMessage = response['message'] as String? ?? 'Export failed';
         _flashEditorToast(_statusMessage!);
       } else {
-        final formats = (response['export_formats'] as List<dynamic>? ?? const [])
-            .map((item) => item.toString())
-            .toList();
+        final formats =
+            (response['export_formats'] as List<dynamic>? ?? const [])
+                .map((item) => item.toString())
+                .toList();
         if (formats.isNotEmpty) {
           _exportFormats = formats;
         }
@@ -1463,8 +1467,9 @@ class AppStateProvider extends ChangeNotifier {
             .map((item) => item.toString())
             .toList(),
       );
-      _exportFormats =
-          _exportFormats.where((item) => item != format).toList(growable: false);
+      _exportFormats = _exportFormats
+          .where((item) => item != format)
+          .toList(growable: false);
       _hasExportedLabels = response['has_exports'] == true;
       _statusMessage =
           'Removed ${AppConstants.exportFormatShortLabel(format)} from export folder';
@@ -1616,7 +1621,8 @@ class AppStateProvider extends ChangeNotifier {
     }
 
     final duplicate = _editorCategories.any(
-      (category) => normalizeClassName(category.name) == normalizeClassName(trimmed),
+      (category) =>
+          normalizeClassName(category.name) == normalizeClassName(trimmed),
     );
     if (duplicate) {
       _flashEditorToast('Class already exists: $trimmed');
@@ -1628,12 +1634,11 @@ class AppStateProvider extends ChangeNotifier {
       final response = await _webSocketService.addCategory(
         datasetPayload: _datasetPayload(),
         name: trimmed,
-        categoryKind: editorPanopticMode
-            ? (isThing ? 'thing' : 'stuff')
-            : null,
+        categoryKind: editorPanopticMode ? (isThing ? 'thing' : 'stuff') : null,
       );
       if (response['type'] == 'error') {
-        _flashEditorToast(response['message'] as String? ?? 'Could not add class');
+        _flashEditorToast(
+            response['message'] as String? ?? 'Could not add class');
         notifyListeners();
         return;
       }
@@ -1703,7 +1708,8 @@ class AppStateProvider extends ChangeNotifier {
         name: trimmed,
       );
       if (response['type'] == 'error') {
-        _flashEditorToast(response['message'] as String? ?? 'Could not rename class');
+        _flashEditorToast(
+            response['message'] as String? ?? 'Could not rename class');
         notifyListeners();
         return;
       }
@@ -1803,7 +1809,8 @@ class AppStateProvider extends ChangeNotifier {
         categoryId: categoryId,
       );
       if (response['type'] == 'error') {
-        _flashEditorToast(response['message'] as String? ?? 'Could not delete class');
+        _flashEditorToast(
+            response['message'] as String? ?? 'Could not delete class');
         notifyListeners();
         return;
       }
@@ -2079,7 +2086,8 @@ class AppStateProvider extends ChangeNotifier {
       }
 
       var sawPipelineResult = false;
-      await for (final event in _webSocketService.runPipeline(pipelinePayload)) {
+      await for (final event
+          in _webSocketService.runPipeline(pipelinePayload)) {
         if (event['type'] == 'pipeline_result') {
           sawPipelineResult = true;
         }
@@ -2164,8 +2172,7 @@ class AppStateProvider extends ChangeNotifier {
     _undoStack.clear();
     _redoStack.clear();
 
-    if (slotImage != null &&
-        _annotationCache.containsKey(slotImage.fileName)) {
+    if (slotImage != null && _annotationCache.containsKey(slotImage.fileName)) {
       _annotationsFileName = slotImage.fileName;
       _currentAnnotations =
           _cloneAnnotations(_annotationCache[slotImage.fileName]!);
@@ -2513,7 +2520,8 @@ class AppStateProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> deleteAnnotationAt(Offset point, double width, double height) async {
+  Future<void> deleteAnnotationAt(
+      Offset point, double width, double height) async {
     if (_editorAnnotationMode != EditorAnnotationMode.bbox) {
       return;
     }
@@ -2575,9 +2583,8 @@ class AppStateProvider extends ChangeNotifier {
         return;
       }
 
-      _currentAnnotations = _currentAnnotations
-          .where((item) => item.id != targetId)
-          .toList();
+      _currentAnnotations =
+          _currentAnnotations.where((item) => item.id != targetId).toList();
       _applyAnnotationCountFromResponse(response);
       _syncCurrentAnnotationsToCache();
       notifyListeners();
@@ -2668,8 +2675,7 @@ class AppStateProvider extends ChangeNotifier {
         ..removeAt(deletedIndex);
     }
 
-    _datasetTotalCount =
-        _datasetTotalCount > 0 ? _datasetTotalCount - 1 : 0;
+    _datasetTotalCount = _datasetTotalCount > 0 ? _datasetTotalCount - 1 : 0;
 
     if (_gridExplorerOrder.isNotEmpty) {
       _gridExplorerOrder = _gridExplorerOrder
@@ -2917,7 +2923,8 @@ class AppStateProvider extends ChangeNotifier {
         _editorReady = false;
         _datasetImageSlots = [];
         _datasetTotalCount = 0;
-        final message = response['message'] as String? ?? 'Failed to load dataset';
+        final message =
+            response['message'] as String? ?? 'Failed to load dataset';
         _statusMessage = message == 'Backend request timed out'
             ? 'Dataset saved, but loading the editor timed out. Try opening the project again.'
             : message;
@@ -2956,9 +2963,10 @@ class AppStateProvider extends ChangeNotifier {
             ((response['has_labels'] == true) ? 1 : 0),
       );
       _hasExportedLabels = response['has_exports'] == true;
-      _interactionTool = _editorAnnotationMode == EditorAnnotationMode.segmentation
-          ? EditorInteractionTool.sam
-          : EditorInteractionTool.drawBox;
+      _interactionTool =
+          _editorAnnotationMode == EditorAnnotationMode.segmentation
+              ? EditorInteractionTool.sam
+              : EditorInteractionTool.drawBox;
 
       if (_editorReady) {
         _currentAnnotations = [];
@@ -3002,7 +3010,8 @@ class AppStateProvider extends ChangeNotifier {
     if (offset < 0 || offset >= _datasetImageSlots.length) {
       return false;
     }
-    final end = (offset + AppConstants.datasetPageSize).clamp(0, _datasetImageSlots.length);
+    final end = (offset + AppConstants.datasetPageSize)
+        .clamp(0, _datasetImageSlots.length);
     for (var index = offset; index < end; index++) {
       if (_datasetImageSlots[index] == null) {
         return false;
@@ -3107,7 +3116,8 @@ class AppStateProvider extends ChangeNotifier {
       if (labeled) {
         _labeledImageCount++;
       } else {
-        _labeledImageCount = (_labeledImageCount - 1).clamp(0, datasetTotalCount);
+        _labeledImageCount =
+            (_labeledImageCount - 1).clamp(0, datasetTotalCount);
       }
       return;
     }
@@ -3221,8 +3231,7 @@ class AppStateProvider extends ChangeNotifier {
         );
       }
     } catch (error) {
-      _statusMessage =
-          'Dataset saved, but opening the editor failed: $error';
+      _statusMessage = 'Dataset saved, but opening the editor failed: $error';
     } finally {
       notifyListeners();
     }
@@ -3256,7 +3265,8 @@ class AppStateProvider extends ChangeNotifier {
 
     if (type == 'pipeline_result') {
       final status = event['status'] as String? ?? 'completed';
-      final total = (event['images_processed'] as num?)?.toInt() ?? _progress.target;
+      final total =
+          (event['images_processed'] as num?)?.toInt() ?? _progress.target;
       final skipped = (event['images_skipped'] as num?)?.toInt() ?? 0;
       final resultMessage = event['message'] as String?;
 
@@ -3445,7 +3455,8 @@ class AppStateProvider extends ChangeNotifier {
         return;
       }
       if (response['type'] == 'error') {
-        _statusMessage = response['message'] as String? ?? 'Failed to load annotations';
+        _statusMessage =
+            response['message'] as String? ?? 'Failed to load annotations';
         _applyLoadedAnnotations(
           fileName: fileName,
           annotations: const [],
@@ -3662,7 +3673,8 @@ class AppStateProvider extends ChangeNotifier {
     );
   }
 
-  Future<void> _restoreAnnotationSnapshot(List<LabelAnnotation> snapshot) async {
+  Future<void> _restoreAnnotationSnapshot(
+      List<LabelAnnotation> snapshot) async {
     // Single backend call replaces all annotations for the current image.
     final folder = _activeDatasetDir;
     final image = currentDatasetImage;
@@ -3697,9 +3709,8 @@ class AppStateProvider extends ChangeNotifier {
       'label': item.label,
       'bbox_norm': item.bboxNorm,
       if (item.polygonParts.isNotEmpty)
-        'polygon_parts': item.polygonParts
-            .map((part) => List<double>.from(part))
-            .toList(),
+        'polygon_parts':
+            item.polygonParts.map((part) => List<double>.from(part)).toList(),
       if (item.polygonParts.isEmpty && item.polygonNorm.isNotEmpty)
         'polygon_norm': List<double>.from(item.polygonNorm),
     };
@@ -3789,5 +3800,82 @@ class AppStateProvider extends ChangeNotifier {
     brushRadiusLive.dispose();
     _webSocketService.dispose();
     super.dispose();
+  }
+}
+
+// --- Bootstrap controller: runtime installation and initial backend start ---
+
+class AppBootstrapUpdate {
+  const AppBootstrapUpdate({
+    required this.message,
+    this.progress,
+    this.isFirstTimeSetup = false,
+  });
+
+  final String message;
+  final double? progress;
+  final bool isFirstTimeSetup;
+}
+
+typedef AppBootstrapUpdateCallback = void Function(AppBootstrapUpdate update);
+
+/// Coordinates runtime installation and the initial backend connection.
+class AppBootstrapController {
+  const AppBootstrapController({
+    required BackendProcessManager processManager,
+    required BackendWebSocketService webSocketService,
+    required RuntimeBootstrapService runtimeBootstrap,
+  })  : _processManager = processManager,
+        _webSocketService = webSocketService,
+        _runtimeBootstrap = runtimeBootstrap;
+
+  final BackendProcessManager _processManager;
+  final BackendWebSocketService _webSocketService;
+  final RuntimeBootstrapService _runtimeBootstrap;
+
+  Future<EngineConfig> start({
+    required EngineConfig engineConfig,
+    required AppBootstrapUpdateCallback onUpdate,
+  }) async {
+    var result = engineConfig;
+    final installRoot = ProjectPaths.projectRoot();
+    if (ProjectPaths.isThinReleaseInstall(installRoot)) {
+      final manifest = await _runtimeBootstrap.loadManifest();
+      final needsRuntimeInstall =
+          !(await _runtimeBootstrap.isRuntimeReady(manifest));
+      onUpdate(
+        AppBootstrapUpdate(
+          message: needsRuntimeInstall
+              ? 'Setting up AUTOLABEL...'
+              : 'Starting backend...',
+          isFirstTimeSetup: needsRuntimeInstall,
+        ),
+      );
+      if (needsRuntimeInstall) {
+        final installed = await _runtimeBootstrap.ensureRuntime(
+          onProgress: ({required message, progress}) {
+            onUpdate(
+              AppBootstrapUpdate(
+                message: message,
+                progress: progress,
+                isFirstTimeSetup: true,
+              ),
+            );
+          },
+        );
+        result = result.copyWith(device: installed.device);
+      }
+    }
+
+    onUpdate(const AppBootstrapUpdate(message: 'Starting backend...'));
+    await _processManager.start();
+    await _webSocketService.connect();
+    return result;
+  }
+
+  String failureMessage(Object error) {
+    final installRoot = ProjectPaths.projectRoot();
+    final logHint = ProjectPaths.userFacingLogHint(installRoot);
+    return 'Could not start AUTOLABEL: $error\nSee log: $logHint';
   }
 }

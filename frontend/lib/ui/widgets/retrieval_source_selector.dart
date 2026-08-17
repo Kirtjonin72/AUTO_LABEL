@@ -88,7 +88,16 @@ class RetrievalSourceSelector extends StatelessWidget {
             padding: EdgeInsets.zero,
             clipBehavior: Clip.none,
             itemCount: sources.length,
-            onReorder: enabled ? state.reorderRetrievalSources : (_, __) {},
+            onReorderItem: enabled
+                ? (oldIndex, newIndex) {
+                    final unadjustedNewIndex =
+                        oldIndex < newIndex ? newIndex + 1 : newIndex;
+                    state.reorderRetrievalSources(
+                      oldIndex,
+                      unadjustedNewIndex,
+                    );
+                  }
+                : (_, __) {},
             proxyDecorator: (child, index, animation) {
               return Material(
                 elevation: 4,
@@ -149,8 +158,9 @@ class _SourceChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labelColor = selected ? EditorTheme.textStrong : EditorTheme.text;
-    final backgroundColor =
-        selected ? EditorTheme.accent.withValues(alpha: 0.22) : EditorTheme.panelElev;
+    final backgroundColor = selected
+        ? EditorTheme.accent.withValues(alpha: 0.22)
+        : EditorTheme.panelElev;
     final borderColor = selected ? EditorTheme.accent : EditorTheme.border;
 
     return FilterChip(

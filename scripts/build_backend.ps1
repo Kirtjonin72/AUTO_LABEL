@@ -88,7 +88,7 @@ if (-not (Test-Path $VenvPython)) {
 Repair-VenvPip
 
 Write-Host "Installing PyInstaller in backend venv ($TorchVariant)..."
-& $VenvPython -m pip install --upgrade pyinstaller
+& $VenvPython -m pip install --constraint (Join-Path $Root "backend\constraints.txt") "pyinstaller==6.22.1"
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to install PyInstaller."
 }

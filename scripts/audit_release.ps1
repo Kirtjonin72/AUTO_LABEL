@@ -42,6 +42,20 @@ if (Test-Path $backendPath) {
     $manifestPath = Join-Path $StagingPath "runtime_manifest.json"
     if (-not (Test-Path $manifestPath)) {
         Add-Issue "Thin release requires runtime_manifest.json in staging"
+    } else {
+        try {
+            $runtimeManifest = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
+            foreach ($runtime in $runtimeManifest.runtimes.PSObject.Properties.Value) {
+                if ($runtime.sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+                    Add-Issue "Runtime '$($runtime.id)' has no valid package SHA-256"
+                }
+                if ($runtime.executable_sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+                    Add-Issue "Runtime '$($runtime.id)' has no valid executable SHA-256"
+                }
+            }
+        } catch {
+            Add-Issue "Runtime manifest is not valid JSON: $($_.Exception.Message)"
+        }
     }
 }
 

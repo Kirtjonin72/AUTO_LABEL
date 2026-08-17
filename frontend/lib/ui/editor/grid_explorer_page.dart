@@ -10,6 +10,7 @@ import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/editor/confirm_delete_image.dart';
 import 'package:autolabel/ui/editor/delete_image_button.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:provider/provider.dart';
 
 typedef GridExplorerSortChanged = void Function(
@@ -314,8 +315,9 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
     }
     setState(() {
       _sort = sort;
-      _frozenDisplayOrder =
-          sort == GridExplorerSort.natural ? null : _computeOrder(provider, sort);
+      _frozenDisplayOrder = sort == GridExplorerSort.natural
+          ? null
+          : _computeOrder(provider, sort);
       _loadingSort = false;
     });
     widget.onSortChanged(sort, _frozenDisplayOrder);
@@ -332,7 +334,8 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
     }
   }
 
-  Future<void> _setSort(AppStateProvider provider, GridExplorerSort sort) async {
+  Future<void> _setSort(
+      AppStateProvider provider, GridExplorerSort sort) async {
     if (_loadingSort) {
       return;
     }
@@ -583,46 +586,49 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
                                 searching
                                     ? 'No images match "$_searchQuery"'
                                     : 'No images in dataset',
-                                style: const TextStyle(color: EditorTheme.muted),
+                                style:
+                                    const TextStyle(color: EditorTheme.muted),
                               ),
                             )
                           : LayoutBuilder(
-                        builder: (context, constraints) {
-                          _updateCrossAxisCount(constraints.maxWidth);
-                          return GridView.builder(
-                            controller: _gridScrollController,
-                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                            cacheExtent: 520,
-                            addAutomaticKeepAlives: false,
-                            addRepaintBoundaries: true,
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: _maxCrossAxisExtent,
-                              mainAxisSpacing: _mainAxisSpacing,
-                              crossAxisSpacing: _crossAxisSpacing,
-                              childAspectRatio: _tileAspectRatio,
+                              builder: (context, constraints) {
+                                _updateCrossAxisCount(constraints.maxWidth);
+                                return GridView.builder(
+                                  controller: _gridScrollController,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                                  scrollCacheExtent:
+                                      const ScrollCacheExtent.pixels(520),
+                                  addAutomaticKeepAlives: false,
+                                  addRepaintBoundaries: true,
+                                  gridDelegate:
+                                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: _maxCrossAxisExtent,
+                                    mainAxisSpacing: _mainAxisSpacing,
+                                    crossAxisSpacing: _crossAxisSpacing,
+                                    childAspectRatio: _tileAspectRatio,
+                                  ),
+                                  itemCount: filteredOrder.length,
+                                  itemBuilder: (context, index) {
+                                    final datasetIndex = filteredOrder[index];
+                                    return _GridTileSlot(
+                                      key: ValueKey(datasetIndex),
+                                      datasetIndex: datasetIndex,
+                                      deletingIndices: _deletingIndices,
+                                      onDelete: (image) => _deleteImageAt(
+                                        context,
+                                        datasetIndex,
+                                        image,
+                                      ),
+                                      onOpen: () => Navigator.pop(
+                                        context,
+                                        datasetIndex,
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
                             ),
-                            itemCount: filteredOrder.length,
-                            itemBuilder: (context, index) {
-                              final datasetIndex = filteredOrder[index];
-                              return _GridTileSlot(
-                                key: ValueKey(datasetIndex),
-                                datasetIndex: datasetIndex,
-                                deletingIndices: _deletingIndices,
-                                onDelete: (image) => _deleteImageAt(
-                                  context,
-                                  datasetIndex,
-                                  image,
-                                ),
-                                onOpen: () => Navigator.pop(
-                                  context,
-                                  datasetIndex,
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
                     ),
                   ],
                 ),

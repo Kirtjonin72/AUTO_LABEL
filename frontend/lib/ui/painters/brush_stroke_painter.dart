@@ -34,9 +34,7 @@ class BrushStrokePainter {
     for (var index = 1; index < valid.length; index++) {
       bounds = bounds.expandToInclude(valid[index].getBounds());
     }
-    if (bounds.isEmpty ||
-        !bounds.width.isFinite ||
-        !bounds.height.isFinite) {
+    if (bounds.isEmpty || !bounds.width.isFinite || !bounds.height.isFinite) {
       return;
     }
 
@@ -161,7 +159,8 @@ class BrushStrokePainter {
     }
   }
 
-  static void _drawDot(Canvas canvas, Offset center, double radius, Paint paint) {
+  static void _drawDot(
+      Canvas canvas, Offset center, double radius, Paint paint) {
     final cx = center.dx.round();
     final cy = center.dy.round();
     if (radius <= 0.5) {

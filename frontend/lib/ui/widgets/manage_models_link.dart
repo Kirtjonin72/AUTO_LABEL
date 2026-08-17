@@ -54,7 +54,9 @@ class ManageModelsLink extends StatelessWidget {
             'The selected segmentation model is not installed. Open the Models tab and tap Install '
             'before labeling.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
                       .withValues(alpha: 0.65),
                 ),
           ),
@@ -66,7 +68,9 @@ class ManageModelsLink extends StatelessWidget {
             'The selected Florence-2 model is not installed. Open the Models tab and tap Install '
             'before labeling.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
                       .withValues(alpha: 0.65),
                 ),
           ),

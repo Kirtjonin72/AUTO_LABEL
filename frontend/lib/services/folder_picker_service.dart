@@ -22,7 +22,8 @@ if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return _runPickerScript(script);
   }
 
-  Future<String?> pickImageFile({String description = 'Select cover image'}) async {
+  Future<String?> pickImageFile(
+      {String description = 'Select cover image'}) async {
     if (!Platform.isWindows) {
       return null;
     }

@@ -35,17 +35,25 @@ function Build-VariantZip([string]$TorchVariant) {
     }
 
     Write-Host "Creating runtime zip: $zipName"
+    $backendExe = Join-Path $BundleDir "autolabel_backend.exe"
+    if (-not (Test-Path $backendExe)) {
+        throw "Backend executable not found: $backendExe"
+    }
+    $executableHash = (Get-FileHash -Path $backendExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $null = Compress-Archive -Path $BundleDir -DestinationPath $zipPath -CompressionLevel Optimal
 
     $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $size = (Get-Item $zipPath).Length
+    $partNames = Ensure-GithubParts -ZipPath $zipPath
 
     return ,[PSCustomObject]@{
         Id = $suffix
         Folder = $TorchVariant
         ZipName = $zipName
         Sha256 = $hash
+        ExecutableSha256 = $executableHash
         SizeBytes = $size
+        PartFilenames = $partNames
     }
 }
 
@@ -76,6 +84,7 @@ function Write-RuntimeManifest([array]$Items) {
             filename = $item.ZipName
             url = $url
             sha256 = $item.Sha256
+            executable_sha256 = $item.ExecutableSha256
             size_bytes = $item.SizeBytes
         }
         if ($item.PartFilenames -and $item.PartFilenames.Count -gt 0) {
@@ -87,6 +96,29 @@ function Write-RuntimeManifest([array]$Items) {
     $json = $manifest | ConvertTo-Json -Depth 6
     Set-Content -Path $ManifestPath -Value $json -Encoding UTF8
     Set-Content -Path $FlutterManifest -Value $json -Encoding UTF8
+}
+
+function Get-ZipBackendExecutableHash([string]$ZipPath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $entry = $archive.Entries |
+            Where-Object { $_.FullName.Replace("\", "/") -match '(^|/)autolabel_backend\.exe$' } |
+            Select-Object -First 1
+        if (-not $entry) {
+            throw "Backend executable not found in runtime zip: $ZipPath"
+        }
+        $stream = $entry.Open()
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace("-", "").ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+            $stream.Dispose()
+        }
+    } finally {
+        $archive.Dispose()
+    }
 }
 
 function Ensure-GithubParts([string]$ZipPath) {
@@ -109,6 +141,7 @@ function Get-ExistingRuntimeItems {
             continue
         }
         $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $executableHash = Get-ZipBackendExecutableHash -ZipPath $zipPath
         $size = (Get-Item $zipPath).Length
         $partNames = Ensure-GithubParts -ZipPath $zipPath
         $items += ,[PSCustomObject]@{
@@ -116,6 +149,7 @@ function Get-ExistingRuntimeItems {
             Folder = $TorchVariant
             ZipName = $zipName
             Sha256 = $hash
+            ExecutableSha256 = $executableHash
             SizeBytes = $size
             PartFilenames = $partNames
         }

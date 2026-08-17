@@ -60,61 +60,64 @@ class ProjectsWorkspace extends StatelessWidget {
                         }
                         final project = projects[index - 1];
                         return ProjectCard(
-                              project: project,
-                              onOpen: () async {
-                                final opened = await context
-                                    .read<AppStateProvider>()
-                                    .openProject(project);
-                                if (!opened && context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Editor is locked while automatic labeling '
-                                        'is running. Stop it from Create first.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                              onDelete: () async {
-                                final confirmed = await showDialog<bool>(
-                                  context: context,
-                                  builder: (dialogContext) => AlertDialog(
-                                    title: const Text('Delete project?'),
+                          project: project,
+                          onOpen: () async {
+                            final opened = await context
+                                .read<AppStateProvider>()
+                                .openProject(project);
+                            if (!opened && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Editor is locked while automatic labeling '
+                                    'is running. Stop it from Create first.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          onDelete: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (dialogContext) => AlertDialog(
+                                title: const Text('Delete project?'),
+                                content: Text(
+                                  'This removes "${project.name}" and its private annotations. '
+                                  'Exported files in ${project.exportDir} are not deleted.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialogContext, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialogContext, true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed == true && context.mounted) {
+                              final provider = context.read<AppStateProvider>();
+                              final deleted =
+                                  await provider.deleteProject(project.id);
+                              if (!deleted && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
                                     content: Text(
-                                      'This removes "${project.name}" and its private annotations. '
-                                      'Exported files in ${project.exportDir} are not deleted.',
+                                      provider.statusMessage ??
+                                          'Could not delete project',
                                     ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(dialogContext, false),
-                                        child: const Text('Cancel'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () => Navigator.pop(dialogContext, true),
-                                        child: const Text('Delete'),
-                                      ),
-                                    ],
                                   ),
                                 );
-                                if (confirmed == true && context.mounted) {
-                                  final provider = context.read<AppStateProvider>();
-                                  final deleted = await provider.deleteProject(project.id);
-                                  if (!deleted && context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          provider.statusMessage ??
-                                              'Could not delete project',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                            );
+                              }
+                            }
                           },
-                        ),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
