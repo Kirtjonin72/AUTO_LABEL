@@ -16,10 +16,13 @@ class ManageModelsLink extends StatelessWidget {
     super.key,
     this.enabled = true,
     this.hint,
+    this.showFlorenceInstallHint = true,
   });
 
   final bool enabled;
   final String? hint;
+  /// Florence-2 is used in Create/pipeline labeling, not editor point-click SAM.
+  final bool showFlorenceInstallHint;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +64,9 @@ class ManageModelsLink extends StatelessWidget {
                 ),
           ),
         ],
-        if (state.usesFlorenceForLabeling &&
+        if (showFlorenceInstallHint &&
+            state.showLabelingConfig &&
+            state.usesFlorenceForLabeling &&
             !state.selectedDetectionModelInstalled) ...[
           const SizedBox(height: 2),
           Text(

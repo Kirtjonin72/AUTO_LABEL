@@ -12,18 +12,6 @@ class DatasetPaths:
     export_dir: Path
     project_id: str | None = None
 
-    def to_payload(self) -> dict[str, str]:
-        payload = {
-            "annotations_dir": str(self.annotations_path.parent),
-            "export_dir": str(self.export_dir),
-            "output_dir": str(self.export_dir),
-        }
-        if self.images_dir is not None:
-            payload["images_dir"] = str(self.images_dir)
-        if self.project_id:
-            payload["project_id"] = self.project_id
-        return payload
-
 
 def resolve_dataset_paths(payload: dict[str, Any]) -> DatasetPaths:
     project_id = payload.get("project_id")

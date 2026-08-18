@@ -20,8 +20,10 @@ logger = logging.getLogger(__name__)
 
 CLIP_MODEL_ID = "clip-retrieval"
 
-# SAM 3.1: detect local checkpoints only; in-app download disabled for now.
-SAM3_DOWNLOAD_ENABLED = False
+# SAM 3.1 checkpoints are published on Hugging Face (facebook/sam3.1) but the
+# repo is gated: users must request access on the repo page and set HF_TOKEN.
+# The download flow explains this when access is missing.
+SAM3_DOWNLOAD_ENABLED = True
 
 _FLORENCE_LABELS = {
     "florence-2-base": "Florence-2 Base",
@@ -359,7 +361,7 @@ def _sam3_entry(spec_id: str) -> ModelCatalogEntry:
         id=spec.id,
         category="sam3",
         label="SAM 3.1",
-        description="Detected locally (manual install only)",
+        description="Text-prompt segmentation (gated Hugging Face download)",
         installed=installed,
         size_bytes=_checkpoint_size(checkpoint) if installed else None,
     )

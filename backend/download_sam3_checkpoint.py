@@ -28,6 +28,9 @@ def main() -> None:
         print(f"Checkpoint already present: {dest}")
         return
 
+    from backend.ai.sam3_platform import ensure_sam3_importable
+
+    ensure_sam3_importable()
     try:
         from sam3.model_builder import download_ckpt_from_hf
     except ImportError as exc:

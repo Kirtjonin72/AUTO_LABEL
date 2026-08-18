@@ -44,7 +44,7 @@ class EditorSamModelSelector extends StatelessWidget {
           onChanged: onChanged,
         ),
         const SizedBox(height: 8),
-        ManageModelsLink(enabled: enabled),
+        ManageModelsLink(enabled: enabled, showFlorenceInstallHint: false),
       ],
     );
   }

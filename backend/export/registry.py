@@ -38,11 +38,6 @@ FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
     "segmentation": [YOLO, RLE, SEMANTIC_PNG],
 }
 
-DEFAULT_FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
-    "bbox": [],
-    "segmentation": [],
-}
-
 
 def normalize_export_formats(
     formats: list[str] | None,

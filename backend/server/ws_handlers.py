@@ -245,15 +245,6 @@ def handle_project_command(
             logger.exception("Could not delete project")
             return _error("PROJECT_DELETE_FAILED", "Could not delete the project.")
 
-    if command == "close_project":
-        try:
-            project_id = str(payload["project_id"])
-            services.annotations.release_project(project_id, projects)
-            return {"type": "project_closed", "project_id": project_id}
-        except (KeyError, FileNotFoundError):
-            logger.exception("Could not close project")
-            return _error("PROJECT_CLOSE_FAILED", "Could not close the project.")
-
     return None
 
 
@@ -404,9 +395,6 @@ def handle_annotation_command(
 
     if command == "get_image_annotations_batch":
         return annotations.get_image_annotations_batch(payload)
-
-    if command == "update_annotation":
-        return annotations.update_annotation(payload)
 
     if command == "create_annotation":
         return annotations.create_annotation(payload)

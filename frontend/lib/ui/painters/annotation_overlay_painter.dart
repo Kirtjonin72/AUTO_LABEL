@@ -19,6 +19,9 @@ class AnnotationOverlayPainter extends CustomPainter {
     this.activeStrokeIsEraser = false,
     this.pendingSamPoint,
     this.pendingSamColor = EditorTheme.accent,
+    // Lets the canvas trigger repaints during a stroke without rebuilding
+    // the widget tree (the painter reads the live stroke list in place).
+    super.repaint,
   });
 
   final List<LabelAnnotation> annotations;
@@ -54,29 +57,6 @@ class AnnotationOverlayPainter extends CustomPainter {
     return activeStrokeRadius * canvasSize.width / imageSize.width;
   }
 
-  Path? _pathForAnnotation(
-    LabelAnnotation annotation, {
-    Path? cached,
-  }) {
-    if (cached != null && BrushStrokePainter.isValidMaskPath(cached)) {
-      return cached;
-    }
-    final parts = annotation.polygonPartsPoints(
-      imageSize.width,
-      imageSize.height,
-    );
-    if (parts.isEmpty) {
-      return null;
-    }
-    final path = Path()..fillType = PathFillType.evenOdd;
-    for (final points in parts) {
-      if (points.length >= 3) {
-        path.addPolygon(points, true);
-      }
-    }
-    return path.getBounds().isEmpty ? null : path;
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
     final bboxStroke = Paint()
@@ -104,10 +84,9 @@ class AnnotationOverlayPainter extends CustomPainter {
         if (!annotation.isMask) {
           continue;
         }
-        final path = _pathForAnnotation(
-          annotation,
-          cached: pathCache?.pathFor(annotation.id),
-        );
+        // The cache is built (and validated) in LabelCanvas.build before
+        // every paint, so missing entries mean invalid/degenerate polygons.
+        final path = pathCache?.pathFor(annotation.id);
         if (path == null) {
           continue;
         }
@@ -158,7 +137,6 @@ class AnnotationOverlayPainter extends CustomPainter {
           points,
           _displayRadius(size),
           draftColor,
-          clipBounds: Offset.zero & size,
         );
       }
     }

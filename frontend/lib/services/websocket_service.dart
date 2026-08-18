@@ -382,14 +382,6 @@ class BackendWebSocketService {
     );
   }
 
-  Future<void> closeProject(String projectId) async {
-    await request(
-      'close_project',
-      {'project_id': projectId},
-      acceptTypes: ['project_closed', 'error'],
-    );
-  }
-
   Future<Map<String, dynamic>> getImageAnnotations(
     Map<String, dynamic> payload,
   ) {
@@ -407,26 +399,6 @@ class BackendWebSocketService {
       'get_image_annotations_batch',
       payload,
       acceptTypes: ['image_annotations_batch'],
-    );
-  }
-
-  Future<Map<String, dynamic>> updateAnnotation({
-    required Map<String, dynamic> datasetPayload,
-    required int annotationId,
-    List<double>? polygonNorm,
-    List<List<double>>? polygonParts,
-    List<double>? bboxNorm,
-  }) {
-    return request(
-      'update_annotation',
-      {
-        ...datasetPayload,
-        'annotation_id': annotationId,
-        if (polygonNorm != null) 'polygon_norm': polygonNorm,
-        if (polygonParts != null) 'polygon_parts': polygonParts,
-        if (bboxNorm != null) 'bbox_norm': bboxNorm,
-      },
-      acceptTypes: ['annotation_updated'],
     );
   }
 

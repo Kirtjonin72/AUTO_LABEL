@@ -137,6 +137,10 @@ class _LabelCanvasState extends State<LabelCanvas> {
   Size _viewport = Size.zero;
   final _pathCache = AnnotationPathCache();
 
+  /// Bumped on each stroke sample so only the overlay painter repaints while
+  /// dragging, instead of rebuilding the whole canvas subtree via setState.
+  final ValueNotifier<int> _strokeTick = ValueNotifier<int>(0);
+
   bool get _canRightClickPan => _zoom > 1.0;
 
   Size get _imageSize =>
@@ -354,6 +358,12 @@ class _LabelCanvasState extends State<LabelCanvas> {
     _samClickPending = false;
   }
 
+  @override
+  void dispose() {
+    _strokeTick.dispose();
+    super.dispose();
+  }
+
   void _eraseAt(Offset point) {
     if (_lastEraserPoint != null && (point - _lastEraserPoint!).distance < 6) {
       return;
@@ -362,12 +372,9 @@ class _LabelCanvasState extends State<LabelCanvas> {
     widget.onEraserClick?.call(point);
   }
 
-  void _appendDensifiedPoint(Offset point) {
-    BrushStrokePainter.appendDensified(
-      _stroke,
-      point,
-      step: BrushStrokePainter.inputStep(widget.brushRadius.toDouble()),
-    );
+  void _appendStrokePoint(Offset point) {
+    BrushStrokePainter.appendPoint(_stroke, point);
+    _strokeTick.value++;
   }
 
   void _handlePanStart(DragStartDetails details, _ViewportMapping mapping) {
@@ -411,13 +418,10 @@ class _LabelCanvasState extends State<LabelCanvas> {
       return;
     }
 
-    if (_isBrush && _strokeDragging) {
-      setState(() => _appendDensifiedPoint(point));
-      return;
-    }
-
-    if (_isEraserBrush && _strokeDragging) {
-      setState(() => _appendDensifiedPoint(point));
+    if ((_isBrush || _isEraserBrush) && _strokeDragging) {
+      // No setState: the painter repaints via _strokeTick and reads the
+      // mutated _stroke list directly, keeping drag latency minimal.
+      _appendStrokePoint(point);
       return;
     }
 
@@ -441,17 +445,20 @@ class _LabelCanvasState extends State<LabelCanvas> {
         _commitBBox();
       }
 
-      if (_isBrush) {
+      if (_isBrush || _isEraserBrush) {
         final points = _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
-        if (points != null) {
-          widget.onSessionFinish?.call();
+        final commit =
+            _isBrush ? widget.onCreateBrushMask : widget.onCommitEraserMask;
+        widget.onSessionFinish?.call();
+        if (points != null && commit != null) {
+          // Keep the stroke visible as "pending" until the backend confirms.
           setState(() {
             _pendingCommitStroke = points;
-            _pendingCommitIsEraser = false;
+            _pendingCommitIsEraser = _isEraserBrush;
             _stroke.clear();
           });
           unawaited(
-            widget.onCreateBrushMask!(points).whenComplete(() {
+            commit(points).whenComplete(() {
               if (mounted) {
                 setState(() {
                   _pendingCommitStroke = const [];
@@ -460,30 +467,6 @@ class _LabelCanvasState extends State<LabelCanvas> {
               }
             }),
           );
-        } else {
-          widget.onSessionFinish?.call();
-        }
-      } else if (_isEraserBrush) {
-        final points = _stroke.length >= 2 ? List<Offset>.from(_stroke) : null;
-        if (points != null) {
-          widget.onSessionFinish?.call();
-          setState(() {
-            _pendingCommitStroke = points;
-            _pendingCommitIsEraser = true;
-            _stroke.clear();
-          });
-          unawaited(
-            widget.onCommitEraserMask!(points).whenComplete(() {
-              if (mounted) {
-                setState(() {
-                  _pendingCommitStroke = const [];
-                  _pendingCommitIsEraser = false;
-                });
-              }
-            }),
-          );
-        } else {
-          widget.onSessionFinish?.call();
         }
       } else if (_strokeDragging) {
         widget.onSessionFinish?.call();
@@ -614,6 +597,7 @@ class _LabelCanvasState extends State<LabelCanvas> {
                             ),
                             CustomPaint(
                               painter: AnnotationOverlayPainter(
+                                repaint: _strokeTick,
                                 annotations: widget.annotations,
                                 renderMode: widget.annotationMode,
                                 pathCache: _pathCache,

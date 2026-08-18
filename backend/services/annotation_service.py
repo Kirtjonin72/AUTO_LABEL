@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -194,9 +195,17 @@ class _DatasetSession:
 class AnnotationService:
     _MAX_SAM_SIDE = 1536
 
+    # How long a resolved images dir + fingerprint stays valid without
+    # rescanning. Keeps bursts of edits (brush/eraser strokes) from paying a
+    # full directory listing + per-file stat on every command, while external
+    # changes are still noticed at most this many seconds later.
+    _IMAGES_SCAN_TTL_SECONDS = 2.0
+
     def __init__(self) -> None:
         self._sessions: dict[str, _DatasetSession] = {}
         self._annotation_store = AnnotationStore()
+        # images root -> (resolved dir, image count, max mtime ns, scanned at)
+        self._images_scan_cache: dict[str, tuple[Path, int, int, float]] = {}
 
     @staticmethod
     def _session_key(paths: DatasetPaths) -> str:
@@ -246,6 +255,36 @@ class AnnotationService:
     @staticmethod
     def _images_dir_fingerprint(images_dir: Path) -> tuple[int, int]:
         return images_dir_stats(images_dir)
+
+    def _scan_images_root(
+        self,
+        root: Path,
+        *,
+        force: bool = False,
+    ) -> tuple[Path, int, int]:
+        """Resolve the effective images dir and fingerprint it, cached briefly.
+
+        Scanning thousands of files per command made every brush stroke commit
+        pay hundreds of ms on Windows. Mutating commands that touch image
+        files must call _invalidate_images_scan.
+        """
+        key = str(root)
+        now = time.monotonic()
+        if not force:
+            cached = self._images_scan_cache.get(key)
+            if (
+                cached is not None
+                and now - cached[3] <= self._IMAGES_SCAN_TTL_SECONDS
+            ):
+                return cached[0], cached[1], cached[2]
+        images_dir = resolve_images_dir(root)
+        count, max_mtime = images_dir_stats(images_dir)
+        self._images_scan_cache[key] = (images_dir, count, max_mtime, now)
+        return images_dir, count, max_mtime
+
+    def _invalidate_images_scan(self, root: Path | None) -> None:
+        if root is not None:
+            self._images_scan_cache.pop(str(root), None)
 
     def _touch_session(
         self,
@@ -890,73 +929,6 @@ class AnnotationService:
             response["warning"] = warning
         return response
 
-    def update_annotation(self, payload: dict[str, Any]) -> dict[str, Any]:
-        paths = resolve_dataset_paths(payload)
-        annotation_id = int(payload["annotation_id"])
-        polygon_norm = [float(v) for v in payload["polygon_norm"]] if payload.get("polygon_norm") else None
-        polygon_parts = (
-            [[float(v) for v in part] for part in payload.get("polygon_parts") or []]
-            if payload.get("polygon_parts")
-            else None
-        )
-        bbox_norm = [float(v) for v in payload["bbox_norm"]] if payload.get("bbox_norm") else None
-        builder, _, _ = self._ensure_dataset(paths)
-        ann = builder.find_annotation(annotation_id)
-        image = builder.find_image(int(ann["image_id"]))
-        width = int(image["width"])
-        height = int(image["height"])
-
-        normalized_parts: list[list[float]] = []
-        if polygon_parts:
-            for part in polygon_parts:
-                flat = denormalize_flat_coords(part, width, height)
-                if len(flat) >= 6:
-                    normalized_parts.append(normalize_flat_coords(flat, width, height))
-        elif polygon_norm:
-            flat = denormalize_flat_coords(polygon_norm, width, height)
-            if len(flat) >= 6:
-                normalized_parts.append(normalize_flat_coords(flat, width, height))
-
-        if normalized_parts:
-            segmentation = [
-                denormalize_flat_coords(part, width, height) for part in normalized_parts
-            ]
-            x0 = min(min(part[i] for i in range(0, len(part), 2)) for part in segmentation)
-            y0 = min(min(part[i + 1] for i in range(0, len(part), 2)) for part in segmentation)
-            x1 = max(max(part[i] for i in range(0, len(part), 2)) for part in segmentation)
-            y1 = max(max(part[i + 1] for i in range(0, len(part), 2)) for part in segmentation)
-            bbox = [x0, y0, x1 - x0, y1 - y0]
-            area = float(sum(polygon_area(part) for part in segmentation))
-        elif bbox_norm:
-            bbox = bbox_xywh_pixels_from_xyxy_norm(bbox_norm, width, height)
-            bw, bh = bbox[2], bbox[3]
-            segmentation = []
-            area = float(bw * bh)
-        else:
-            raise ValueError("polygon_norm, polygon_parts, or bbox_norm is required")
-
-        builder.update_annotation_geometry(
-            annotation_id,
-            segmentation=segmentation,
-            bbox=bbox,
-            area=area,
-        )
-        self._save_edits(
-            paths,
-            builder,
-            file_name=str(image["file_name"]),
-        )
-
-        return {
-            "type": "annotation_updated",
-            "annotation": {
-                "id": annotation_id,
-                "bbox_norm": bbox_xyxy_norm_from_xywh_pixels(bbox, width, height),
-                "polygon_norm": normalized_parts[0] if normalized_parts else [],
-                "polygon_parts": normalized_parts,
-            },
-        }
-
     def delete_annotation(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
         annotation_id = int(payload["annotation_id"])
@@ -1151,6 +1123,7 @@ class AnnotationService:
         if image_path.is_file():
             deleted_mtime_ns = int(image_path.stat().st_mtime_ns)
             image_path.unlink()
+            self._invalidate_images_scan(paths.images_dir)
 
         builder.data["images"] = [
             entry
@@ -1253,21 +1226,30 @@ class AnnotationService:
         if paths.images_dir is None or not paths.images_dir.is_dir():
             raise FileNotFoundError("Images folder is not configured for this project")
 
-        images_dir = resolve_images_dir(paths.images_dir)
+        images_dir, image_count, images_max_mtime = self._scan_images_root(
+            paths.images_dir,
+            force=sync,
+        )
         coco_path = paths.annotations_path
         coco_path.parent.mkdir(parents=True, exist_ok=True)
         paths.export_dir.mkdir(parents=True, exist_ok=True)
         imported_yolo = False
 
         key = self._session_key(paths)
-        image_count, images_max_mtime = self._images_dir_fingerprint(images_dir)
         coco_mtime = int(coco_path.stat().st_mtime_ns) if coco_path.is_file() else 0
         session = self._sessions.get(key)
         needs_sync = sync or session is None
         if session is not None and not needs_sync:
             if session.coco_mtime_ns != coco_mtime:
-                needs_sync = True
-            elif (
+                if self._annotation_store.last_saved_mtime_ns(paths) == coco_mtime:
+                    # The mtime change came from our own debounced save; the
+                    # in-memory builder is authoritative, so adopt the new
+                    # mtime instead of paying a full JSON reload + cache wipe
+                    # (which made the first brush stroke after a save slow).
+                    session.coco_mtime_ns = coco_mtime
+                else:
+                    needs_sync = True
+            if not needs_sync and (
                 session.image_count != image_count
                 or session.images_max_mtime_ns != images_max_mtime
             ):
@@ -1546,21 +1528,6 @@ class AnnotationService:
         if session.raw_by_image_id is not None:
             session.raw_by_image_id.pop(image_id, None)
 
-    def reset_manifest(
-        self,
-        paths: DatasetPaths,
-        *,
-        annotation_mode: str = "bbox",
-        category_name: str | None = None,
-    ) -> None:
-        label = (category_name or "object").strip() or "object"
-        categories = [{"id": 1, "name": label}]
-        builder = CocoBuilder(categories)
-        mode = annotation_mode if annotation_mode in {"bbox", "segmentation"} else "bbox"
-        set_annotation_mode(builder.data, mode)
-        paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
-        builder.save(paths.annotations_path)
-
     def sync_manifest_from_disk(self, paths: DatasetPaths) -> CocoBuilder:
         if paths.images_dir is None or not paths.images_dir.is_dir():
             raise FileNotFoundError("Images folder is not configured for this project")
@@ -1719,9 +1686,31 @@ class AnnotationService:
 
         if paths.project_id:
             purge_stray_annotations(paths)
-        images_dir = resolve_images_dir(paths.images_dir) if paths.images_dir else None
-        if images_dir is not None:
-            self._touch_session(paths, builder, images_dir)
+        if paths.images_dir is not None:
+            # Reuse the session's resolved dir + fingerprint: _ensure_dataset
+            # validated them at the start of this command and edits only touch
+            # annotations, so rescanning the images folder here (hundreds of
+            # ms on large datasets) would be wasted I/O per brush stroke.
+            existing = self._sessions.get(self._session_key(paths))
+            if existing is not None:
+                self._touch_session(
+                    paths,
+                    builder,
+                    existing.images_dir,
+                    image_count=existing.image_count,
+                    images_max_mtime_ns=existing.images_max_mtime_ns,
+                )
+            else:
+                images_dir, image_count, images_max_mtime = self._scan_images_root(
+                    paths.images_dir,
+                )
+                self._touch_session(
+                    paths,
+                    builder,
+                    images_dir,
+                    image_count=image_count,
+                    images_max_mtime_ns=images_max_mtime,
+                )
             session = self._sessions[self._session_key(paths)]
             if file_name:
                 self._sync_session_indexes_for_image(

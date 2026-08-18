@@ -165,7 +165,8 @@ class _ModelManagerListState extends State<ModelManagerList> {
 
   String? _categoryNote(String category) {
     if (category == 'sam3') {
-      return 'Local only';
+      // Gated repo: users must request access on Hugging Face and set HF_TOKEN.
+      return 'Requires Hugging Face access (gated model)';
     }
     return null;
   }
@@ -295,8 +296,7 @@ class _ModelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showInstall =
-        !entry.installed && !entry.downloading && entry.category != 'sam3';
+    final showInstall = !entry.installed && !entry.downloading;
     final showRemove = entry.installed && !entry.downloading;
 
     return DecoratedBox(

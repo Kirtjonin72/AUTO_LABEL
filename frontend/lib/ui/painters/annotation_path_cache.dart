@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 class AnnotationPathCache {
   String _imageKey = '';
   Size _imageSize = Size.zero;
+  List<LabelAnnotation>? _lastAnnotations;
   final Map<int, Path> _pathsById = {};
   final Map<int, int> _signatureById = {};
 
@@ -20,6 +21,15 @@ class AnnotationPathCache {
     required Size imageSize,
   }) {
     if (imageSize.width <= 0 || imageSize.height <= 0) {
+      return;
+    }
+
+    // Fast path: the provider replaces the annotations list instance on every
+    // change, so an identical list means nothing to re-hash or rebuild. This
+    // avoids hashing every polygon point on each canvas rebuild.
+    if (imageKey == _imageKey &&
+        imageSize == _imageSize &&
+        identical(annotations, _lastAnnotations)) {
       return;
     }
 
@@ -45,6 +55,7 @@ class AnnotationPathCache {
         _signatureById.remove(id);
       }
     }
+    _lastAnnotations = annotations;
   }
 
   void _ensurePathForAnnotation(
@@ -86,6 +97,7 @@ class AnnotationPathCache {
   void clear() {
     _imageKey = '';
     _imageSize = Size.zero;
+    _lastAnnotations = null;
     _pathsById.clear();
     _signatureById.clear();
   }

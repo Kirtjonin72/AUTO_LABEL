@@ -1,12 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:flutter/material.dart';
 
-/// Bresenham + round stamps — matches backend rasterization (hard edges, Paint-like).
+/// Draws strokes as a single round-capped polyline path.
+///
+/// Visually equivalent to the backend rasterization (circles swept along each
+/// segment = capsule), but O(1) draw calls per frame instead of one circle per
+/// line pixel, which caused lag on long strokes.
 class BrushStrokePainter {
-  /// Step between samples while dragging (pixels in image space).
-  static double inputStep(double brushRadius) =>
-      (brushRadius * 0.35).clamp(2.0, 8.0);
-
   static bool isValidMaskPath(Path path) {
     final bounds = path.getBounds();
     return bounds.left.isFinite &&
@@ -58,39 +60,22 @@ class BrushStrokePainter {
 
   /// Paints a brush stroke with the same flat color/alpha as committed mask polygons.
   ///
-  /// Stamps are fully opaque inside a layer, then tinted once — avoids soft overlap
-  /// from stacking semi-transparent circles (which looked different after Apply).
+  /// A single drawPath applies alpha uniformly (self-overlaps within one draw
+  /// op do not double-blend), so no saveLayer/tint pass is needed anymore.
   static void paintStroke(
     Canvas canvas,
     List<Offset> points,
     double radius,
     Color color, {
-    Rect? clipBounds,
     double alpha = EditorTheme.maskOverlayAlpha,
   }) {
     if (points.isEmpty) {
       return;
     }
-
-    final layerBounds = _layerBounds(points, radius, clipBounds);
-    if (layerBounds.isEmpty) {
-      return;
-    }
-
-    canvas.saveLayer(
-      layerBounds,
-      Paint()
-        ..colorFilter = ColorFilter.mode(
-          color.withValues(alpha: alpha),
-          BlendMode.srcIn,
-        ),
-    );
-    final stamp = Paint()
-      ..color = const Color(0xFFFFFFFF)
-      ..style = PaintingStyle.fill
+    final paint = Paint()
+      ..color = color.withValues(alpha: alpha)
       ..isAntiAlias = false;
-    _drawStroke(canvas, points, radius, stamp);
-    canvas.restore();
+    _drawStroke(canvas, points, radius, paint);
   }
 
   static void paintEraserCutout(
@@ -109,41 +94,6 @@ class BrushStrokePainter {
     _drawStroke(canvas, points, radius, paint);
   }
 
-  static Rect _layerBounds(
-    List<Offset> points,
-    double radius,
-    Rect? clipBounds,
-  ) {
-    var minX = points.first.dx;
-    var maxX = minX;
-    var minY = points.first.dy;
-    var maxY = minY;
-    for (final point in points) {
-      if (point.dx < minX) {
-        minX = point.dx;
-      }
-      if (point.dx > maxX) {
-        maxX = point.dx;
-      }
-      if (point.dy < minY) {
-        minY = point.dy;
-      }
-      if (point.dy > maxY) {
-        maxY = point.dy;
-      }
-    }
-    var bounds = Rect.fromLTRB(
-      minX - radius,
-      minY - radius,
-      maxX + radius,
-      maxY + radius,
-    );
-    if (clipBounds != null) {
-      bounds = bounds.intersect(clipBounds);
-    }
-    return bounds;
-  }
-
   static void _drawStroke(
     Canvas canvas,
     List<Offset> points,
@@ -154,88 +104,46 @@ class BrushStrokePainter {
       _drawDot(canvas, points.first, radius, paint);
       return;
     }
-    for (var index = 0; index < points.length - 1; index++) {
-      _drawLine(canvas, points[index], points[index + 1], radius, paint);
+    paint
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, radius * 2)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path()
+      ..moveTo(
+        points.first.dx.roundToDouble(),
+        points.first.dy.roundToDouble(),
+      );
+    for (var index = 1; index < points.length; index++) {
+      path.lineTo(
+        points[index].dx.roundToDouble(),
+        points[index].dy.roundToDouble(),
+      );
     }
+    canvas.drawPath(path, paint);
   }
 
   static void _drawDot(
       Canvas canvas, Offset center, double radius, Paint paint) {
-    final cx = center.dx.round();
-    final cy = center.dy.round();
+    paint.style = PaintingStyle.fill;
+    final cx = center.dx.roundToDouble();
+    final cy = center.dy.roundToDouble();
     if (radius <= 0.5) {
-      canvas.drawRect(Rect.fromLTWH(cx.toDouble(), cy.toDouble(), 1, 1), paint);
+      canvas.drawRect(Rect.fromLTWH(cx, cy, 1, 1), paint);
       return;
     }
-    canvas.drawCircle(Offset(cx.toDouble(), cy.toDouble()), radius, paint);
+    canvas.drawCircle(Offset(cx, cy), radius, paint);
   }
 
-  static void _drawLine(
-    Canvas canvas,
-    Offset from,
-    Offset to,
-    double radius,
-    Paint paint,
-  ) {
-    var x0 = from.dx.round();
-    var y0 = from.dy.round();
-    final x1 = to.dx.round();
-    final y1 = to.dy.round();
-
-    final dx = (x1 - x0).abs();
-    final dy = (y1 - y0).abs();
-    final sx = x0 < x1 ? 1 : -1;
-    final sy = y0 < y1 ? 1 : -1;
-    var err = dx - dy;
-
-    while (true) {
-      _drawDot(canvas, Offset(x0.toDouble(), y0.toDouble()), radius, paint);
-      if (x0 == x1 && y0 == y1) {
-        break;
-      }
-      final e2 = 2 * err;
-      if (e2 > -dy) {
-        err -= dy;
-        x0 += sx;
-      }
-      if (e2 < dx) {
-        err += dx;
-        y0 += sy;
-      }
-    }
-  }
-
-  /// Insert intermediate points so fast mouse moves stay continuous.
-  static void appendDensified(
-    List<Offset> stroke,
-    Offset point, {
-    required double step,
-  }) {
+  /// Append a pointer sample floored to whole pixels, skipping duplicates.
+  ///
+  /// No densification needed: the preview polyline and the backend Bresenham
+  /// both bridge the gap between consecutive samples with straight segments.
+  static void appendPoint(List<Offset> stroke, Offset point) {
     final target = Offset(point.dx.floorToDouble(), point.dy.floorToDouble());
-    if (stroke.isEmpty) {
-      stroke.add(target);
+    if (stroke.isNotEmpty && stroke.last == target) {
       return;
     }
-    final last = stroke.last;
-    if (last == target) {
-      return;
-    }
-    final delta = target - last;
-    final distance = delta.distance;
-    if (distance <= step) {
-      stroke.add(target);
-      return;
-    }
-    final segments = (distance / step).ceil();
-    for (var part = 1; part <= segments; part++) {
-      final t = part / segments;
-      final sample = Offset(
-        (last.dx + delta.dx * t).floorToDouble(),
-        (last.dy + delta.dy * t).floorToDouble(),
-      );
-      if (stroke.last != sample) {
-        stroke.add(sample);
-      }
-    }
+    stroke.add(target);
   }
 }

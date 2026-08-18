@@ -29,8 +29,6 @@ class AutolabelProject {
   final bool hasLabels;
   final bool hasImagesDir;
 
-  bool get isSegmentation => pipelineMode != 'detection';
-
   factory AutolabelProject.fromJson(Map<String, dynamic> json) {
     final annotationMode = json['annotation_mode'] as String? ?? 'bbox';
     final pipelineMode = AppConstants.normalizePipelineMode(

@@ -86,20 +86,6 @@ class CocoBuilder:
                 return image
         raise KeyError(f"Image {file_name!r} not found")
 
-    def update_annotation_geometry(
-        self,
-        annotation_id: int,
-        *,
-        segmentation: list[list[float]],
-        bbox: list[float],
-        area: float,
-    ) -> dict[str, Any]:
-        ann = self.find_annotation(annotation_id)
-        ann["segmentation"] = segmentation
-        ann["bbox"] = bbox
-        ann["area"] = area
-        return ann
-
     def save(self, path: Path, *, pretty: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         if pretty:

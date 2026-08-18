@@ -20,8 +20,6 @@ class LabelAnnotation {
   List<double> polygonNorm;
   final List<List<double>> polygonParts;
 
-  bool get hasPolygon => polygonParts.isNotEmpty || polygonNorm.length >= 6;
-
   bool get isMask {
     for (final part in allPolygonNorms) {
       if (_isMaskPart(part)) {

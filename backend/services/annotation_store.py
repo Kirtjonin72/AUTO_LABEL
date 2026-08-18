@@ -10,12 +10,15 @@ from backend.services.dataset_paths import DatasetPaths
 class AnnotationStore:
     """Debounced COCO persistence."""
 
-    _DEBOUNCE_SECONDS = 2.0
+    _DEBOUNCE_SECONDS = 0
 
     def __init__(self) -> None:
         self._pending: dict[str, tuple[CocoBuilder, float]] = {}
         self._lock = threading.Lock()
         self._timers: dict[str, threading.Timer] = {}
+        # mtime of the file as written by our own last save, so callers can
+        # tell self-inflicted mtime changes apart from external edits.
+        self._last_saved_mtime_ns: dict[str, int] = {}
 
     def schedule_save(self, paths: DatasetPaths, builder: CocoBuilder) -> None:
         key = str(paths.annotations_path.resolve())
@@ -42,6 +45,20 @@ class AnnotationStore:
             self._pending.pop(key, None)
         paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
         builder.save(paths.annotations_path)
+        self._record_saved_mtime(key, paths)
+
+    def last_saved_mtime_ns(self, paths: DatasetPaths) -> int | None:
+        key = str(paths.annotations_path.resolve())
+        with self._lock:
+            return self._last_saved_mtime_ns.get(key)
+
+    def _record_saved_mtime(self, key: str, paths: DatasetPaths) -> None:
+        try:
+            mtime_ns = int(paths.annotations_path.stat().st_mtime_ns)
+        except OSError:
+            return
+        with self._lock:
+            self._last_saved_mtime_ns[key] = mtime_ns
 
     def discard(self, paths: DatasetPaths) -> None:
         key = str(paths.annotations_path.resolve())
@@ -60,3 +77,4 @@ class AnnotationStore:
         builder, _ = entry
         paths.annotations_path.parent.mkdir(parents=True, exist_ok=True)
         builder.save(paths.annotations_path)
+        self._record_saved_mtime(key, paths)

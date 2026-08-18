@@ -18,7 +18,6 @@ import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/models/dataset_image_source.dart';
 import 'package:autolabel/models/app_workspace.dart';
-import 'package:autolabel/models/dataset_catalog.dart';
 import 'package:autolabel/models/dataset_image.dart';
 import 'package:autolabel/models/grid_explorer_sort.dart';
 import 'package:autolabel/models/editor_category.dart';
@@ -192,8 +191,6 @@ class AppStateProvider extends ChangeNotifier {
   EngineConfig get engineConfig => _engineConfig;
   AppWorkspace get workspace => _workspace;
   String get pipelineMode => _pipelineMode;
-  bool get isSam3Segmentation =>
-      _engineConfig.segmentationModel?.startsWith('sam3') ?? false;
 
   /// SAM 2 variant used for editor point clicks (SAM 3.1 is Create-only).
   String get editorSegmentationModel {
@@ -333,7 +330,6 @@ class AppStateProvider extends ChangeNotifier {
   int get datasetTotalCount =>
       _datasetTotalCount > 0 ? _datasetTotalCount : _datasetImageSlots.length;
   int get selectedImageIndex => _selectedImageIndex;
-  List<LabelAnnotation> get currentAnnotations => _currentAnnotations;
   List<LabelAnnotation> get visibleAnnotations {
     final image = currentDatasetImage;
     if (image == null || _annotationsLoading) {
@@ -450,14 +446,6 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  DatasetCatalog get editorCatalog => DatasetCatalog(
-        totalCount: datasetTotalCount,
-        labeledCount: labeledDatasetImageCount,
-        currentIndex: _selectedImageIndex,
-        imageAt: datasetImageAt,
-        ensureIndexLoaded: _ensureDatasetIndexLoaded,
-      );
-
   DatasetImage? datasetImageAt(int index) {
     if (index < 0 || index >= _datasetImageSlots.length) {
       return null;
@@ -533,21 +521,6 @@ class AppStateProvider extends ChangeNotifier {
       await _loadDatasetPage(payload, offset, notify: false);
     }
     _notifyDatasetGridChanged();
-  }
-
-  Future<void> prefetchDatasetPageForIndex(int index) async {
-    if (index < 0 || index >= _datasetTotalCount || !_backendReady) {
-      return;
-    }
-    final pageStart = _pageStartForIndex(index);
-    if (_isDatasetPageLoaded(pageStart)) {
-      return;
-    }
-    requestDatasetPageForIndex(index);
-    final inFlight = _pageLoadFutures[pageStart];
-    if (inFlight != null) {
-      await inFlight;
-    }
   }
 
   void _notifyDatasetGridChanged() {
@@ -1310,15 +1283,6 @@ class AppStateProvider extends ChangeNotifier {
 
   void setLabelFolderMaxImages(int value) {
     _labelFolderMaxImages = value.clamp(1, 99999);
-    notifyListeners();
-  }
-
-  void setPipelineMode(String value) {
-    if (!availablePipelineModes.contains(value)) {
-      return;
-    }
-    _pipelineMode = value;
-    _exportFormats = AppConstants.defaultExportFormatsForPipelineMode(value);
     notifyListeners();
   }
 
