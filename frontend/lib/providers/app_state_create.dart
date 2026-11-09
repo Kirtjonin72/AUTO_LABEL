@@ -30,70 +30,9 @@ extension AppStateCreate on AppStateProvider {
   bool get usesLocalFolder =>
       _datasetImageSource == DatasetImageSource.localFolder;
   bool get usesWebSource => _datasetImageSource == DatasetImageSource.web;
-  bool get showLabelingConfig => usesLocalFolder || _labelImagesEnabled;
+  bool get showLabelingConfig => _labelImagesEnabled;
   String? get inputFolder => _inputFolder;
-  List<RetrievalSourceOption> get retrievalSources =>
-      List.unmodifiable(_retrievalSources);
-  Set<String> get selectedRetrievalSourceIds =>
-      Set.unmodifiable(_selectedRetrievalSourceIds);
-  List<String> get orderedSelectedRetrievalSourceIds => _retrievalSources
-      .where((source) => _selectedRetrievalSourceIds.contains(source.id))
-      .map((source) => source.id)
-      .toList(growable: false);
-  String? get retrievalSourcesMessage => _retrievalSourcesMessage;
-  String get miningContactEmail => _miningContactEmail;
-  bool get miningContactConfigured => _miningContactConfigured;
   bool get miningTurboEnabled => _miningTurboEnabled;
-
-  /// Wikimedia requires a contact email; unknown sources are assumed to.
-  bool get needsMiningContactEmail =>
-      usesWebSource &&
-      (_retrievalSources.isEmpty ||
-          orderedSelectedRetrievalSourceIds.contains('wikimedia'));
-
-  // --- Wikimedia: contact email and turbo mode ---
-
-  Future<void> refreshMiningContact() async {
-    if (!_backendReady) {
-      return;
-    }
-    try {
-      final response = await _webSocketService.getMiningContact();
-      if (response['type'] != 'mining_contact') {
-        return;
-      }
-      _miningContactConfigured = response['configured'] == true;
-      _miningContactEmail = (response['email'] as String? ?? '').trim();
-    } catch (_) {
-      _miningContactConfigured = false;
-      _miningContactEmail = '';
-    }
-    _notify();
-  }
-
-  /// Returns an error message, or null when the email was saved.
-  Future<String?> saveMiningContact(String email) async {
-    if (!_backendReady) {
-      return 'Backend is not ready';
-    }
-    final trimmed = email.trim();
-    if (trimmed.isEmpty) {
-      return 'Contact email is required';
-    }
-    try {
-      final response = await _webSocketService.setMiningContact(trimmed);
-      if (response['type'] == 'error') {
-        return response['message'] as String? ?? 'Could not save contact email';
-      }
-      _miningContactConfigured = response['configured'] == true;
-      _miningContactEmail = (response['email'] as String? ?? trimmed).trim();
-      await refreshRetrievalSources();
-      _notify();
-      return null;
-    } catch (error) {
-      return 'Could not save contact email: $error';
-    }
-  }
 
   void setMiningTurboEnabled(bool value) {
     if (_miningTurboEnabled == value) {
@@ -101,104 +40,6 @@ extension AppStateCreate on AppStateProvider {
     }
     _miningTurboEnabled = value;
     _notify();
-  }
-
-  // --- Retrieval sources ---
-
-  Future<void> refreshRetrievalSources() async {
-    if (!_backendReady) {
-      return;
-    }
-    try {
-      final response = await _webSocketService.listRetrievalSources();
-      if (response['type'] != 'retrieval_sources') {
-        return;
-      }
-      _retrievalSources = _mergeRetrievalSourceOrder(
-        (response['sources'] as List<dynamic>? ?? const [])
-            .map(
-              (item) =>
-                  RetrievalSourceOption.fromJson(item as Map<String, dynamic>),
-            )
-            .toList(),
-      );
-      _retrievalSourcesMessage = response['message'] as String?;
-
-      final ids = _retrievalSources.map((source) => source.id).toSet();
-      if (ids.length != 1) {
-        _selectedRetrievalSourceIds.removeWhere((id) => !ids.contains(id));
-      }
-      if (ids.length == 1 || _selectedRetrievalSourceIds.isEmpty) {
-        _selectedRetrievalSourceIds
-          ..clear()
-          ..addAll(ids);
-      }
-    } catch (error) {
-      _retrievalSources = [];
-      _retrievalSourcesMessage = 'Could not load retrieval sources: $error';
-    }
-    _notify();
-  }
-
-  bool get _canPickRetrievalSources => _retrievalSources.length > 1;
-
-  void toggleRetrievalSource(String sourceId) {
-    if (!_canPickRetrievalSources) {
-      return;
-    }
-    if (!_selectedRetrievalSourceIds.contains(sourceId)) {
-      _selectedRetrievalSourceIds.add(sourceId);
-    } else if (_selectedRetrievalSourceIds.length > 1) {
-      _selectedRetrievalSourceIds.remove(sourceId);
-    } else {
-      return;
-    }
-    _notify();
-  }
-
-  void selectAllRetrievalSources() {
-    if (!_canPickRetrievalSources) {
-      return;
-    }
-    _selectedRetrievalSourceIds
-      ..clear()
-      ..addAll(_retrievalSources.map((source) => source.id));
-    _notify();
-  }
-
-  void clearRetrievalSources() {
-    if (!_canPickRetrievalSources) {
-      return;
-    }
-    _selectedRetrievalSourceIds.clear();
-    _notify();
-  }
-
-  /// [newIndex] follows `ReorderableListView` semantics (pre-removal index).
-  void reorderRetrievalSources(int oldIndex, int newIndex) {
-    if (!_canPickRetrievalSources) {
-      return;
-    }
-    final updated = List<RetrievalSourceOption>.from(_retrievalSources);
-    final item = updated.removeAt(oldIndex);
-    updated.insert(oldIndex < newIndex ? newIndex - 1 : newIndex, item);
-    _retrievalSources = updated;
-    _notify();
-  }
-
-  /// Keeps the user's ordering for known sources; new ones go last.
-  List<RetrievalSourceOption> _mergeRetrievalSourceOrder(
-    List<RetrievalSourceOption> incoming,
-  ) {
-    if (_retrievalSources.isEmpty || incoming.isEmpty) {
-      return incoming;
-    }
-    final byId = {for (final source in incoming) source.id: source};
-    return [
-      for (final existing in _retrievalSources)
-        if (byId.remove(existing.id) case final source?) source,
-      ...byId.values,
-    ];
   }
 
   // --- Settings ---
@@ -341,12 +182,6 @@ extension AppStateCreate on AppStateProvider {
     if (_outputDir == null || _outputDir!.isEmpty) {
       return 'Select an output folder';
     }
-    if (_retrievalSources.isNotEmpty && _selectedRetrievalSourceIds.isEmpty) {
-      return 'Select at least one image source';
-    }
-    if (needsMiningContactEmail && !_miningContactConfigured) {
-      return 'Save your contact email before downloading from the web';
-    }
     return validateRequiredModelsForWebDownload(
       labelAfterDownload: _labelImagesEnabled,
     );
@@ -374,14 +209,12 @@ extension AppStateCreate on AppStateProvider {
     _notify();
 
     try {
-      final backends = orderedSelectedRetrievalSourceIds;
       final payload = <String, dynamic>{
         'prompt': _prompt.trim(),
         'total_images': _totalImages,
         'output_dir': _outputDir,
         'label_images': _labelImagesEnabled,
         'engine_config': <String, dynamic>{},
-        if (backends.isNotEmpty) 'search_backends': backends,
         if (_miningTurboEnabled) 'mining_turbo': true,
         if (_labelImagesEnabled) ..._pipelinePayloadExtras(),
         ...?_activeProject?.toPayload(),

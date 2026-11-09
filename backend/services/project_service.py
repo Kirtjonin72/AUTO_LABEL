@@ -342,21 +342,83 @@ class ProjectService:
 
         return {"type": "projects_list", "projects": projects}
 
+    def _path_is_under(self, path: Path, root: Path) -> bool:
+        try:
+            path.resolve(strict=False).relative_to(root.resolve(strict=False))
+        except ValueError:
+            return False
+        return True
+
+    def _images_dir_shared_with_other_project(
+        self,
+        project_id: str,
+        images_dir: Path,
+    ) -> bool:
+        target = images_dir.resolve(strict=False)
+        for project in self._iter_projects():
+            if str(project.get("id") or "") == project_id:
+                continue
+            other = self._resolve_images_dir(project)
+            if other is not None and other.resolve(strict=False) == target:
+                return True
+        return False
+
+    def _external_images_dir(self, project: dict[str, Any], project_dir: Path) -> Path | None:
+        """Image folder to remove when it lives outside the project directory."""
+        images_dir = self._resolve_images_dir(project)
+        if images_dir is None or not images_dir.is_dir() or images_dir.is_symlink():
+            return None
+        resolved = images_dir.resolve(strict=False)
+        if resolved == project_dir or self._path_is_under(resolved, project_dir):
+            return None
+        if self._path_is_under(project_dir, resolved):
+            return None
+        if len(resolved.parts) < 3:
+            return None
+        home = Path.home().resolve(strict=False)
+        projects_root = PROJECTS_DIR.resolve(strict=False)
+        protected = {home, projects_root, projects_root.parent}
+        if resolved in protected:
+            return None
+        project_id = str(project.get("id") or project_dir.name)
+        if self._images_dir_shared_with_other_project(project_id, resolved):
+            return None
+        return resolved
+
     def delete_project(self, project_id: str) -> dict[str, Any]:
         project_dir = self._project_dir(project_id)
         if not project_dir.is_dir():
             raise FileNotFoundError(f"Project not found: {project_id}")
+
+        project: dict[str, Any] = {}
+        project_file = project_dir / "project.json"
+        if project_file.is_file():
+            try:
+                loaded = json.loads(project_file.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                loaded = None
+            if isinstance(loaded, dict):
+                project = loaded
+
+        external_images = self._external_images_dir(project, project_dir)
+        if external_images is not None:
+            self._rmtree_retry(external_images)
 
         db_path = index_db_path(project_dir)
         if db_path.is_file():
             probe = DatasetIndex(db_path)
             probe.close()
 
+        self._rmtree_retry(project_dir)
+        return {"type": "project_deleted", "project_id": project_id}
+
+    @staticmethod
+    def _rmtree_retry(path: Path) -> None:
         last_error: OSError | None = None
         for attempt in range(5):
             try:
-                shutil.rmtree(project_dir)
-                return {"type": "project_deleted", "project_id": project_id}
+                shutil.rmtree(path)
+                return
             except OSError as exc:
                 last_error = exc
                 if attempt < 4:

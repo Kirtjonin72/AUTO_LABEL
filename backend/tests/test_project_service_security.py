@@ -46,6 +46,57 @@ def test_delete_project_accepts_valid_project_id(
     assert not project_dir.exists()
 
 
+def test_delete_project_removes_images_outside_the_project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects_dir = tmp_path / "projects"
+    project_dir = projects_dir / "0123456789ab"
+    images_dir = tmp_path / "dataset" / "images"
+    project_dir.mkdir(parents=True)
+    images_dir.mkdir(parents=True)
+    (images_dir / "cat.jpg").write_bytes(b"image")
+    (project_dir / "project.json").write_text(
+        '{"id": "0123456789ab", "images_dir": "'
+        + str(images_dir).replace("\\", "\\\\")
+        + '"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(project_service_module, "PROJECTS_DIR", projects_dir)
+    service = ProjectService()
+
+    service.delete_project("0123456789ab")
+
+    assert not project_dir.exists()
+    assert not images_dir.exists()
+
+
+def test_delete_project_keeps_images_shared_with_another_project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects_dir = tmp_path / "projects"
+    images_dir = tmp_path / "dataset" / "images"
+    images_dir.mkdir(parents=True)
+    (images_dir / "cat.jpg").write_bytes(b"image")
+    images_json = str(images_dir).replace("\\", "\\\\")
+    for project_id in ("0123456789ab", "abcdefabcdef"):
+        project_dir = projects_dir / project_id
+        project_dir.mkdir(parents=True)
+        (project_dir / "project.json").write_text(
+            '{"id": "' + project_id + '", "images_dir": "' + images_json + '"}',
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(project_service_module, "PROJECTS_DIR", projects_dir)
+    service = ProjectService()
+
+    service.delete_project("0123456789ab")
+
+    assert not (projects_dir / "0123456789ab").exists()
+    assert (images_dir / "cat.jpg").is_file()
+    assert (projects_dir / "abcdefabcdef").is_dir()
+
+
 def test_delete_project_rejects_project_symlink_escape(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

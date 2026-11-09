@@ -1,1 +1,1 @@
-"""Image retrieval sources, validation, and mining pipeline."""
+"""Web image retrieval: search, page extraction, download, and CLIP filtering."""

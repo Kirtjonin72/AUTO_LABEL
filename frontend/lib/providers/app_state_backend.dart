@@ -103,8 +103,6 @@ extension AppStateBackend on AppStateProvider {
         case AppWorkspace.projects:
           unawaited(refreshProjects(background: true));
         case AppWorkspace.createDataset:
-          unawaited(refreshRetrievalSources());
-          unawaited(refreshMiningContact());
           unawaited(refreshModelStatus());
           unawaited(_syncEngineConfig());
         case AppWorkspace.editor:

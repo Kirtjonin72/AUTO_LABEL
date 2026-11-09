@@ -13,7 +13,7 @@ PANOPTIC_COCO = "panoptic_coco"
 
 EXPORT_FORMAT_LABELS: dict[str, str] = {
     YOLO: "YOLO TXT — normalized bbox or polygon per object",
-    VOC: "Pascal VOC XML — axis-aligned bboxes in pixels",
+    VOC: "XML — axis-aligned bboxes in pixels",
     SEMANTIC_PNG: "Semantic PNG — per-pixel class label mask",
     RLE: "RLE JSON — COCO run-length encoded instance masks",
     PANOPTIC_COCO: "COCO Panoptic — RGB segment-ID PNG + panoptic.json",

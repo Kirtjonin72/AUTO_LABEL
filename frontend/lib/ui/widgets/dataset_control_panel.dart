@@ -4,19 +4,15 @@ import 'package:autolabel/ui/widgets/engine_config_panel.dart';
 import 'package:autolabel/ui/widgets/export_format_panel.dart';
 import 'package:autolabel/ui/widgets/info_callout.dart';
 import 'package:autolabel/ui/widgets/label_with_info_row.dart';
-import 'package:autolabel/ui/widgets/mining_contact_field.dart';
 import 'package:autolabel/ui/widgets/manage_models_link.dart';
 import 'package:autolabel/ui/widgets/pipeline_prompt_fields.dart';
 import 'package:autolabel/ui/widgets/prompt_field.dart';
 import 'package:autolabel/ui/widgets/prompt_help_text.dart';
-import 'package:autolabel/ui/widgets/retrieval_source_selector.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/services/folder_picker_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-
-enum _WebAction { downloadOnly, downloadAndLabel }
 
 class DatasetControlPanel extends StatefulWidget {
   const DatasetControlPanel({super.key});
@@ -92,12 +88,14 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
     }
   }
 
-  void _onSourceChanged(AppStateProvider state, DatasetImageSource source) {
-    if (source == state.datasetImageSource) {
+  void _setDownloadEnabled(AppStateProvider state, bool download) {
+    if (download == state.usesWebSource) {
       return;
     }
     final previousFolder = _datasetFolder(state);
-    state.setDatasetImageSource(source);
+    state.setDatasetImageSource(
+      download ? DatasetImageSource.web : DatasetImageSource.localFolder,
+    );
     if (previousFolder != null && previousFolder.isNotEmpty) {
       _setDatasetFolder(state, previousFolder);
       _folderController.text = previousFolder;
@@ -116,10 +114,18 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
     if (running) {
       return state.usesLocalFolder ? 'Labeling…' : 'Running…';
     }
-    if (state.usesLocalFolder) {
+    final download = state.usesWebSource;
+    final label = state.labelImagesEnabled;
+    if (download && label) {
+      return 'Download + label';
+    }
+    if (download) {
+      return 'Download';
+    }
+    if (label) {
       return 'Label folder';
     }
-    return state.labelImagesEnabled ? 'Download + label' : 'Download';
+    return 'Download or label';
   }
 
   IconData _primaryButtonIcon(AppStateProvider state, bool running) {
@@ -130,6 +136,38 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
       return Icons.auto_awesome;
     }
     return Icons.download;
+  }
+
+  Widget _switchRow({
+    required String label,
+    required bool value,
+    required bool enabled,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return InputDecorator(
+      decoration: const InputDecoration(
+        contentPadding: EdgeInsets.fromLTRB(12, 0, 4, 0),
+        border: OutlineInputBorder(),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: EditorTheme.uiText(
+                color: EditorTheme.muted,
+                fontSize: 15,
+              ),
+            ),
+          ),
+          Switch(
+            value: value,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: enabled ? onChanged : null,
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _sectionHeader(BuildContext context, String title) {
@@ -180,69 +218,27 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                     )
                   : const SizedBox.shrink(),
             ),
-            const SizedBox(height: 4),
-            _sectionHeader(context, 'Images'),
-            SegmentedButton<DatasetImageSource>(
-              segments: const [
-                ButtonSegment(
-                  value: DatasetImageSource.web,
-                  label: Text('Web'),
-                  icon: Icon(Icons.cloud_download, size: 18),
-                ),
-                ButtonSegment(
-                  value: DatasetImageSource.localFolder,
-                  label: Text('Folder'),
-                  icon: Icon(Icons.folder, size: 18),
-                ),
-              ],
-              selected: {state.datasetImageSource},
-              onSelectionChanged: running
-                  ? null
-                  : (selection) {
-                      if (selection.isNotEmpty) {
-                        _onSourceChanged(state, selection.first);
-                      }
-                    },
+            const SizedBox(height: 12),
+            _switchRow(
+              label: 'Download images',
+              value: !local,
+              enabled: !running,
+              onChanged: (download) => _setDownloadEnabled(state, download),
             ),
-            if (!local) ...[
-              const SizedBox(height: 12),
-              SegmentedButton<_WebAction>(
-                segments: const [
-                  ButtonSegment(
-                    value: _WebAction.downloadOnly,
-                    label: Text('Download'),
-                    icon: Icon(Icons.download, size: 18),
-                  ),
-                  ButtonSegment(
-                    value: _WebAction.downloadAndLabel,
-                    label: Text('Download + label'),
-                    icon: Icon(Icons.auto_awesome, size: 18),
-                  ),
-                ],
-                selected: {
-                  labelAfterDownload
-                      ? _WebAction.downloadAndLabel
-                      : _WebAction.downloadOnly,
-                },
-                onSelectionChanged: running
-                    ? null
-                    : (selection) {
-                        if (selection.isEmpty) {
-                          return;
-                        }
-                        state.setLabelImagesEnabled(
-                          selection.first == _WebAction.downloadAndLabel,
-                        );
-                      },
-              ),
-            ],
+            const SizedBox(height: 8),
+            _switchRow(
+              label: 'Label images',
+              value: labelAfterDownload,
+              enabled: !running,
+              onChanged: state.setLabelImagesEnabled,
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _folderController,
               readOnly: !local,
               enabled: !running,
               decoration: InputDecoration(
-                labelText: 'Folder',
+                labelText: local ? 'Images folder' : 'Save to',
                 hintText: r'C:\Datasets\mi_proyecto',
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
@@ -255,45 +251,24 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
             ),
             if (!local) ...[
               const SizedBox(height: 20),
-              MiningContactField(enabled: !running),
-              const SizedBox(height: 12),
-              RetrievalSourceSelector(enabled: !running, minimal: true),
-              const SizedBox(height: 12),
-              InputDecorator(
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.fromLTRB(12, 0, 4, 0),
-                  border: OutlineInputBorder(),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Filter downloads with CLIP',
-                        style: EditorTheme.uiText(
-                          color: EditorTheme.muted,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ),
-                    Switch(
-                      value: !state.miningTurboEnabled,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onChanged: running
-                          ? null
-                          : (clipOn) => state.setMiningTurboEnabled(!clipOn),
-                    ),
-                  ],
+              _switchRow(
+                label: 'Filter downloads with CLIP',
+                value: !state.miningTurboEnabled,
+                enabled: !running,
+                onChanged: (clipOn) => state.setMiningTurboEnabled(!clipOn),
+              ),
+              _SoftReveal(
+                visible: !state.showLabelingConfig,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: ManageModelsLink(
+                    enabled: !running,
+                    hint: state.needsClipInstallHint
+                        ? 'CLIP filtering is enabled but CLIP is not installed.'
+                        : null,
+                  ),
                 ),
               ),
-              if (!state.showLabelingConfig) ...[
-                const SizedBox(height: 8),
-                ManageModelsLink(
-                  enabled: !running,
-                  hint: state.needsClipInstallHint
-                      ? 'CLIP filtering is enabled but CLIP is not installed.'
-                      : null,
-                ),
-              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _countController,
@@ -323,108 +298,123 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                 },
               ),
             ],
-            if (local) ...[
-              const SizedBox(height: 20),
-              InputDecorator(
-                decoration: const InputDecoration(
-                  contentPadding: EdgeInsets.fromLTRB(12, 0, 4, 0),
-                  border: OutlineInputBorder(),
-                ),
-                child: Row(
+            _SoftReveal(
+              visible: local && labelAfterDownload,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Entire folder',
-                        style: EditorTheme.uiText(
-                          color: EditorTheme.muted,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ),
-                    Switch(
+                    _switchRow(
+                      label: 'Entire folder',
                       value: state.labelFolderAllImages,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      onChanged: running
-                          ? null
-                          : (value) => state.setLabelFolderAllImages(value),
+                      enabled: !running,
+                      onChanged: state.setLabelFolderAllImages,
                     ),
+                    if (local && !state.labelFolderAllImages) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _countController,
+                        focusNode: _countFocusNode,
+                        enabled: !running,
+                        decoration: const InputDecoration(
+                          labelText: 'Count',
+                          hintText: '50',
+                          border: OutlineInputBorder(),
+                        ),
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        onChanged: (value) {
+                          final parsed = int.tryParse(value);
+                          if (parsed != null) {
+                            state.setLabelFolderMaxImages(parsed);
+                          }
+                        },
+                        onEditingComplete: () {
+                          final parsed = int.tryParse(_countController.text);
+                          if (parsed != null) {
+                            state.setLabelFolderMaxImages(parsed);
+                          } else {
+                            _syncCountController(state);
+                          }
+                          _countFocusNode.unfocus();
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
-              if (!state.labelFolderAllImages) ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _countController,
-                  focusNode: _countFocusNode,
+            ),
+            _SoftReveal(
+              visible: !local && !labelAfterDownload,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: PromptField(
                   enabled: !running,
-                  decoration: const InputDecoration(
-                    labelText: 'Count',
-                    hintText: '50',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (value) {
-                    final parsed = int.tryParse(value);
-                    if (parsed != null) {
-                      state.setLabelFolderMaxImages(parsed);
-                    }
-                  },
-                  onEditingComplete: () {
-                    final parsed = int.tryParse(_countController.text);
-                    if (parsed != null) {
-                      state.setLabelFolderMaxImages(parsed);
-                    } else {
-                      _syncCountController(state);
-                    }
-                    _countFocusNode.unfocus();
-                  },
+                  labelText: 'Search',
+                  hintText: 'e.g. red sports car',
+                  value: state.prompt,
+                  bottomSpacing: 0,
+                  onChanged: state.setPrompt,
                 ),
-              ],
-            ],
-            if (!local && !labelAfterDownload) ...[
-              const SizedBox(height: 12),
-              PromptField(
-                enabled: !running,
-                labelText: 'Search',
-                hintText: 'e.g. red sports car',
-                value: state.prompt,
-                bottomSpacing: 0,
-                onChanged: state.setPrompt,
               ),
-            ],
-            if (state.showLabelingConfig) ...[
-              const SizedBox(height: 20),
-              _sectionHeader(context, 'Labeling'),
-              PipelinePromptFields(
-                showMiningPrompt: !local && state.pipelineMode == 'panoptic',
-                enabled: !running,
-                minimal: true,
+            ),
+            _SoftReveal(
+              visible: state.showLabelingConfig,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _sectionHeader(context, 'Labeling'),
+                    PipelinePromptFields(
+                      showMiningPrompt:
+                          !local && state.pipelineMode == 'panoptic',
+                      enabled: !running,
+                      minimal: true,
+                    ),
+                    const SizedBox(height: 12),
+                    const EngineConfigPanel(),
+                    const SizedBox(height: 12),
+                    const ExportFormatPanel(embedded: true),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              const EngineConfigPanel(),
-              const SizedBox(height: 12),
-              const ExportFormatPanel(embedded: true),
-            ],
+            ),
             const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
-                  child: FilledButton.icon(
+                  child: FilledButton(
                     onPressed:
                         _canRun(state) ? () => _runPrimaryAction(state) : null,
-                    icon: running
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(_primaryButtonIcon(state, running)),
-                    label: Text(_primaryButtonLabel(state, running)),
                     style: FilledButton.styleFrom(
                       backgroundColor: EditorTheme.accent,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 280),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: Row(
+                        key: ValueKey(_primaryButtonLabel(state, running)),
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (running)
+                            const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(_primaryButtonIcon(state, running), size: 18),
+                          const SizedBox(width: 8),
+                          Text(_primaryButtonLabel(state, running)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -462,16 +452,32 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
   }
 
   bool _canRun(AppStateProvider state) {
-    if (!state.backendReady || state.isRunningAgent) {
-      return false;
-    }
-    if (state.usesLocalFolder) {
-      return true;
-    }
-    if (state.needsMiningContactEmail && !state.miningContactConfigured) {
-      return false;
-    }
-    return state.retrievalSources.isEmpty ||
-        state.selectedRetrievalSourceIds.isNotEmpty;
+    final hasAction = state.usesWebSource || state.labelImagesEnabled;
+    return state.backendReady && !state.isRunningAgent && hasAction;
+  }
+}
+
+class _SoftReveal extends StatelessWidget {
+  const _SoftReveal({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: AnimatedAlign(
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeInOutCubic,
+        alignment: Alignment.topCenter,
+        heightFactor: visible ? 1 : 0,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeInOut,
+          opacity: visible ? 1 : 0,
+          child: child,
+        ),
+      ),
+    );
   }
 }

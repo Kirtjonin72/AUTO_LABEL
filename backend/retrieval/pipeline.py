@@ -1,1123 +1,482 @@
+"""
+Web image pipeline: search -> download -> normalize -> de-duplicate -> CLIP.
+
+Everything streams through one worker pool, so searching, downloading and
+CLIP scoring overlap instead of running batch after batch. When an image is
+accepted, its source page is scraped (Firecrawl-style) for more pictures of
+the same subject; those jump the queue because they are usually on-topic.
+"""
+
 from __future__ import annotations
 
-
-
+import json
 import logging
-import queue
 import shutil
 import threading
+import time
+import uuid
 from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
-from backend.config import MINING_SEARCH_BATCH_SIZE, WIKIMEDIA_URL_QUEUE_REFILL
-from backend.retrieval.base import BaseImageDataset
-
-from backend.retrieval.clip_scorer import ClipScorer
-
-from backend.retrieval.image_quality import filter_retrieval_candidates
-
-from backend.retrieval.registry import source_display_label
-
-from backend.retrieval.openverse_metadata import (
-
-    OpenverseImageMeta,
-
-    move_sidecar_with_image,
-
+from backend.config import (
+    MINING_CANDIDATE_BUDGET_FACTOR,
+    MINING_DOWNLOAD_WORKERS,
+    MINING_DUPLICATE_HAMMING,
+    MINING_IMAGES_PER_PAGE,
+    MINING_MAX_PAGES_TO_SCAN,
+    MINING_MIN_IMAGE_SIDE,
 )
-
-from backend.retrieval.resolver import resolve_references_parallel
-from backend.retrieval.sources.openverse import OpenverseDataset
-from backend.retrieval.sources.wikimedia import WikimediaCommonsDataset
-from backend.retrieval.validator import ClipValidator
-from backend.retrieval.wikimedia_rate_governor import get_governor, reset_governor
-from backend.utils.image_io import numbered_image_name
-
-
+from backend.retrieval.clip_scorer import ClipScorer
+from backend.retrieval.image_quality import (
+    difference_hash,
+    is_degenerate_retrieval_image,
+    is_near_duplicate,
+    normalize_to_jpeg,
+)
+from backend.retrieval.web.fetch import (
+    FetchError,
+    allowed_by_robots,
+    download_image,
+    fetch_page,
+)
+from backend.retrieval.web.html_images import extract_page_images
+from backend.retrieval.web.search import BingImageSearch, ImageSearchEngine, WebImageSearch
+from backend.retrieval.web.urls import ImageCandidate, dedup_key
+from backend.utils.image_io import list_sorted_images, numbered_image_name
 
 logger = logging.getLogger(__name__)
 
-
-
-_STAGE_QUEUE_MAX = 64
-
-_STAGE_SENTINEL = object()
-
-
-
-
-
-def _expand_query_variants(prompt: str) -> list[str]:
-
-    base = prompt.strip()
-
-    if not base:
-
-        return []
-
-    variants = [base]
-
-    for suffix in (" photo", " image"):
-
-        variant = f"{base}{suffix}".strip()
-
-        if variant not in variants:
-
-            variants.append(variant)
-
-    return variants
-
-
-
+SOURCE_LABEL = "the web (Bing Images)"
+_POLL_SECONDS = 0.25
+_SCORE_WAIT_SECONDS = 1.5
+_PROGRESS_INTERVAL_SECONDS = 1.0
+_EXISTING_HASH_LIMIT = 5000
+_PAGE_WORKERS = 2
 
 
 @dataclass(frozen=True)
-
 class PipelineProgress:
-
     verified: int
-
     target: int
-
     scanned: int
-
     source: str
-
     detail: str
 
 
-
-
-
 @dataclass(frozen=True)
-
-class _QueuedCandidate:
-
+class _Staged:
     path: Path
-
-    score: float
-
-
+    candidate: ImageCandidate
+    image_hash: int
 
 
-
-class SmartRetrievalPipeline:
-
-    """
-
-    Retrieval pipeline: stage candidates, rank with batched CLIP once per batch,
-
-    then accept survivors by precomputed score (no duplicate inference).
-
-    """
-
-
-
+class WebImagePipeline:
     def __init__(
-
         self,
-
-        sources: list[BaseImageDataset],
-
-        validator: ClipValidator,
-
         *,
-
+        clip_scorer: ClipScorer | None,
         cache_dir: Path,
-
         images_dir: Path,
-
-        batch_multiplier: int = 3,
-
-        max_batches_per_source: int = 20,
-
-        clip_scorer: ClipScorer | None = None,
-
         image_index_offset: int = 0,
-
+        engine: ImageSearchEngine | None = None,
+        workers: int = MINING_DOWNLOAD_WORKERS,
     ) -> None:
-
-        self._sources = [source for source in sources if source.is_available()]
-
-        self._validator = validator
-
         self._clip = clip_scorer
-
         self._cache_dir = cache_dir
-
         self._images_dir = images_dir
-
-        self._batch_multiplier = max(1, batch_multiplier)
-
-        self._max_batches_per_source = max(1, max_batches_per_source)
-
         self._image_index_offset = max(0, image_index_offset)
-
-        self._seen: set[str] = set()
-
-        self._seen_lock = threading.Lock()
-
-
+        self._engine = engine or BingImageSearch()
+        self._workers = max(1, workers)
 
     def run(
-
         self,
-
         prompt: str,
-
         num_images_needed: int,
-
         progress_callback: Callable[[PipelineProgress], None] | None = None,
-
         should_stop: Callable[[], bool] | None = None,
-
     ) -> tuple[list[Path], int]:
-
-        """CPU staging and GPU CLIP ranking overlap via a bounded producer queue."""
-
+        """Return the accepted image paths and how many candidates were checked."""
         if num_images_needed <= 0:
-
             raise ValueError("num_images_needed must be positive")
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        run = _Run(self, prompt, num_images_needed, progress_callback, should_stop)
+        return run.execute()
 
 
+class _Run:
+    """State of one pipeline run; lives on the calling thread."""
 
-        def stopped() -> bool:
-
-            return should_stop() if should_stop is not None else False
-
-
-
-        verified: list[Path] = []
-
-        scanned = 0
-
-        stage_queue: queue.Queue[_QueuedCandidate | object] = queue.Queue(maxsize=_STAGE_QUEUE_MAX)
-
-        state = {"verified": 0}
-
-        state_lock = threading.Lock()
-
-
-
-        def target_reached() -> bool:
-
-            with state_lock:
-
-                return state["verified"] >= num_images_needed
-
-
-
-        def should_continue() -> bool:
-
-            return not target_reached() and not stopped()
-
-
-
-        def emit(progress: PipelineProgress) -> None:
-
-            if progress_callback is not None:
-
-                progress_callback(progress)
-
-
-
-        def producer() -> None:
-
-            try:
-
-                self._produce_staged_candidates(
-
-                    prompt,
-
-                    num_images_needed,
-
-                    stage_queue,
-
-                    should_continue,
-
-                    emit,
-
-                )
-
-            finally:
-
-                stage_queue.put(_STAGE_SENTINEL)
-
-
-
-        producer_thread = threading.Thread(
-
-            target=producer,
-
-            name="retrieval-stager",
-
-            daemon=True,
-
+    def __init__(
+        self,
+        pipeline: WebImagePipeline,
+        prompt: str,
+        target: int,
+        progress_callback: Callable[[PipelineProgress], None] | None,
+        should_stop: Callable[[], bool] | None,
+    ) -> None:
+        self.p = pipeline
+        self.prompt = prompt
+        self.target = target
+        self.emit_cb = progress_callback
+        self.should_stop = should_stop or (lambda: False)
+        self.search = WebImageSearch(prompt, pipeline._engine)
+        self.abort = threading.Event()
+        self.pool = ThreadPoolExecutor(
+            max_workers=pipeline._workers,
+            thread_name_prefix="web-retrieval",
+        )
+        self.page_pool = ThreadPoolExecutor(
+            max_workers=_PAGE_WORKERS,
+            thread_name_prefix="web-pages",
         )
 
-        producer_thread.start()
+        self.queue: deque[ImageCandidate] = deque()
+        self.deferred_pages: deque[ImageCandidate] = deque()
+        self.seen_urls: set[str] = set()
+        self.seen_hashes: list[int] = []
+        self.pages_requested: set[str] = set()
+        self.pages_scanned = 0
+        self.verified: list[Path] = []
+        self.batch: list[_Staged] = []
+        self.batch_started = 0.0
+        self.scanned = 0
+        self.submitted = 0
+        self.budget = max(200, target * MINING_CANDIDATE_BUDGET_FACTOR)
+        self.last_progress = 0.0
 
+        self.search_future: Future | None = None
+        self.hash_future: Future | None = None
+        self.downloads: set[Future] = set()
+        self.pages: set[Future] = set()
 
+    # --- main loop ---
 
+    def execute(self) -> tuple[list[Path], int]:
+        self.emit(f"Searching {SOURCE_LABEL}...", force=True)
         try:
-
-            while should_continue():
-
-                try:
-
-                    item = stage_queue.get(timeout=0.5)
-
-                except queue.Empty:
-
-                    continue
-
-                if item is _STAGE_SENTINEL:
-
+            self.hash_future = self.pool.submit(_existing_hashes, self.p._images_dir)
+            while not self._done():
+                self._schedule()
+                if self._idle():
                     break
-
-
-
-                candidate = item
-
-                scanned += 1
-
-                if self._validator.accepts_score(
-
-                    candidate.score,
-
-                    path_name=candidate.path.name,
-
-                ):
-
-                    staged = candidate.path
-
-                    with state_lock:
-
-                        if state["verified"] >= num_images_needed:
-
-                            self._purge(staged)
-
-                            continue
-
-                        dest = self._images_dir / numbered_image_name(
-
-                            self._image_index_offset + state["verified"] + 1
-
-                        )
-
-
-
-                    try:
-
-                        shutil.move(str(staged), str(dest))
-
-                        move_sidecar_with_image(staged, dest)
-
-                    except OSError as exc:
-
-                        logger.warning("Could not move verified image %s: %s", staged, exc)
-
-                        self._purge(staged)
-
-                        continue
-
-
-
-                    with state_lock:
-
-                        state["verified"] += 1
-
-                        verified_count = state["verified"]
-
-
-
-                    verified.append(dest)
-
-                    detail = f"Verified {verified_count} of {num_images_needed}"
-
-                    logger.info("SmartRetrievalPipeline: %s", detail)
-
-                    emit(
-
-                        PipelineProgress(
-
-                            verified=verified_count,
-
-                            target=num_images_needed,
-
-                            scanned=scanned,
-
-                            source="",
-
-                            detail=detail,
-
-                        )
-
-                    )
-
-                else:
-
-                    self._purge(candidate.path)
-
-                    if scanned % 5 == 0:
-
-                        with state_lock:
-
-                            verified_count = state["verified"]
-
-                        emit(
-
-                            PipelineProgress(
-
-                                verified=verified_count,
-
-                                target=num_images_needed,
-
-                                scanned=scanned,
-
-                                source="",
-
-                                detail=(
-
-                                    f"Scanned {scanned} candidates "
-
-                                    f"({verified_count}/{num_images_needed} verified)"
-
-                                ),
-
-                            )
-
-                        )
-
+                self._wait_and_collect()
+                if self._batch_ready():
+                    self._score_batch()
+                self.emit(self._status_detail())
         finally:
-
-            producer_thread.join(timeout=2.0)
-
-            self._drain_stage_queue(stage_queue)
-
-
-
-        if verified:
-
-            logger.info(
-
-                "SmartRetrievalPipeline: target reached (%s/%s), early stop",
-
-                len(verified),
-
-                num_images_needed,
-
-            )
-
-
-
-        if self._clip is not None:
-
-            scored, filtered = self._clip.stats()
-
-            logger.info(
-
-                "CLIP ranking: scored=%s filtered=%s threshold=%.3f device=%s",
-
-                scored,
-
-                filtered,
-
-                self._clip.threshold,
-
-                self._clip.device,
-
-            )
-
-
-
-        confirmed, rejected = self._validator.stats()
-
-        if confirmed or rejected:
-
-            logger.info(
-
-                "Retrieval acceptance: confirmed=%s rejected=%s",
-
-                confirmed,
-
-                rejected,
-
-            )
-
-
-
-        return verified, scanned
-
-
-
-    def _remember_candidates(self, references: list[str]) -> list[str]:
-
-        fresh: list[str] = []
-
-        with self._seen_lock:
-
-            for reference in references:
-
-                if reference in self._seen:
-
-                    continue
-
-                self._seen.add(reference)
-
-                fresh.append(reference)
-
-        return fresh
-
-
-
-    def _produce_staged_candidates(
-
-        self,
-
-        prompt: str,
-
-        num_images_needed: int,
-
-        stage_queue: queue.Queue[_QueuedCandidate | object],
-
-        should_continue: Callable[[], bool],
-
-        emit: Callable[[PipelineProgress], None],
-
-    ) -> None:
-
-        if len(self._sources) > 1:
-
-            self._produce_parallel_sources(
-
-                prompt,
-
-                num_images_needed,
-
-                stage_queue,
-
-                should_continue,
-
-                emit,
-
-            )
-
-            return
-
-        if len(self._sources) == 1 and self._sources[0].name == "wikimedia":
-
-            reset_governor()
-
-            self._produce_wikimedia_queued(
-
-                self._sources[0],
-
-                prompt,
-
-                num_images_needed,
-
-                stage_queue,
-
-                should_continue,
-
-                emit,
-
-            )
-
-            return
-
-        scanned = 0
-
-        query_variants = _expand_query_variants(prompt)
-
-        query_index = 0
-
-
-
-        for source in self._sources:
-
-            if not should_continue():
-
-                break
-
-
-
-            source.reset()
-
-            source_label = source_display_label(source)
-
-            logger.info(
-
-                "SmartRetrievalPipeline: exploring source %r for prompt %r",
-
-                source.name,
-
-                prompt,
-
-            )
-
-            emit(
-
-                PipelineProgress(
-
-                    verified=0,
-
-                    target=num_images_needed,
-
-                    scanned=scanned,
-
-                    source=source.name,
-
-                    detail=f"Searching {source_label}...",
-
-                )
-
-            )
-
-            empty_batches = 0
-
-
-
-            for batch_index in range(self._max_batches_per_source):
-
-                if not should_continue():
-
-                    logger.info("SmartRetrievalPipeline: stopping producer")
-
-                    break
-
-
-
-                active_query = query_variants[query_index % len(query_variants)]
-
-                batch_size = num_images_needed * self._batch_multiplier
-
-                try:
-
-                    candidates = source.search_candidates(active_query, batch_size)
-
-                except Exception as exc:
-
-                    logger.warning(
-
-                        "Source %r failed on batch %s: %s",
-
-                        source.name,
-
-                        batch_index,
-
-                        exc,
-
-                    )
-
-                    break
-
-
-
-                fresh_candidates = self._remember_candidates(candidates)
-
-                if not fresh_candidates:
-
-                    empty_batches += 1
-
-                    logger.info(
-
-                        "Source %r batch %s returned no new candidates",
-
-                        source.name,
-
-                        batch_index,
-
-                    )
-
-                    if empty_batches >= 2 and len(query_variants) > 1:
-
-                        query_index += 1
-
-                        empty_batches = 0
-
-                        continue
-
-                    if empty_batches >= 3:
-
-                        break
-
-                    continue
-
-
-
-                empty_batches = 0
-
-                staged = self._stage_candidate_batch(
-
-                    source,
-
-                    fresh_candidates,
-
-                    prompt,
-
-                    stage_queue,
-
-                    should_continue,
-
-                )
-
-                if staged == 0:
-
-                    empty_batches += 1
-
-                    if empty_batches >= 3:
-
-                        break
-
-    def _produce_wikimedia_queued(
-
-        self,
-
-        source: BaseImageDataset,
-
-        prompt: str,
-
-        num_images_needed: int,
-
-        stage_queue: queue.Queue[_QueuedCandidate | object],
-
-        should_continue: Callable[[], bool],
-
-        emit: Callable[[PipelineProgress], None],
-
-    ) -> None:
-
-        if not isinstance(source, WikimediaCommonsDataset):
-
-            return
-
-        pending: deque[str] = deque()
-
-        query_variants = _expand_query_variants(prompt)
-
-        query_index = 0
-
-        batch_size = min(
-
-            50,
-
-            max(MINING_SEARCH_BATCH_SIZE, num_images_needed * self._batch_multiplier),
-
-        )
-
-        source_label = source_display_label(source)
-
-        emit(
-
-            PipelineProgress(
-
-                verified=0,
-
-                target=num_images_needed,
-
-                scanned=0,
-
-                source=source.name,
-
-                detail=f"Searching {source_label}...",
-
-            )
-
-        )
-
-        exhausted_variants = 0
-
-        while should_continue():
-
-            while (
-
-                len(pending) < WIKIMEDIA_URL_QUEUE_REFILL
-
-                and should_continue()
-
-                and exhausted_variants < len(query_variants)
-
-            ):
-
-                active_query = query_variants[query_index % len(query_variants)]
-
-                try:
-
-                    candidates = source.search_candidates(active_query, batch_size)
-
-                except Exception as exc:
-
-                    logger.warning("Wikimedia search failed: %s", exc)
-
-                    exhausted_variants = len(query_variants)
-
-                    break
-
-                fresh = self._remember_candidates(candidates)
-
-                if fresh:
-
-                    pending.extend(fresh)
-
-                    exhausted_variants = 0
-
-                elif not source.has_more_pages:
-
-                    query_index += 1
-
-                    exhausted_variants += 1
-
-                    source.reset()
-
-                else:
-
-                    break
-
-            if not pending:
-
-                break
-
-            chunk_size = min(len(pending), batch_size)
-
-            chunk = [pending.popleft() for _ in range(chunk_size)]
-
-            self._stage_candidate_batch(
-
-                source,
-
-                chunk,
-
-                prompt,
-
-                stage_queue,
-
-                should_continue,
-
-            )
-
-            suffix = get_governor().progress_suffix()
-
-            if suffix:
-
-                emit(
-
-                    PipelineProgress(
-
-                        verified=0,
-
-                        target=num_images_needed,
-
-                        scanned=0,
-
-                        source=source.name,
-
-                        detail=f"Downloading{suffix}",
-
-                    )
-
-                )
-
-            if not pending and not source.has_more_pages and exhausted_variants >= len(
-
-                query_variants
-
-            ):
-
-                break
-
-    def _produce_parallel_sources(
-
-        self,
-
-        prompt: str,
-
-        num_images_needed: int,
-
-        stage_queue: queue.Queue[_QueuedCandidate | object],
-
-        should_continue: Callable[[], bool],
-
-        emit: Callable[[PipelineProgress], None],
-
-    ) -> None:
-
-        def source_worker(source: BaseImageDataset) -> None:
-
-            source.reset()
-
-            source_label = source_display_label(source)
-
-            emit(
-
-                PipelineProgress(
-
-                    verified=0,
-
-                    target=num_images_needed,
-
-                    scanned=0,
-
-                    source=source.name,
-
-                    detail=f"Searching {source_label}...",
-
-                )
-
-            )
-
-            query_variants = _expand_query_variants(prompt)
-
-            query_index = 0
-
-            empty_batches = 0
-
-
-
-            for batch_index in range(self._max_batches_per_source):
-
-                if not should_continue():
-
-                    break
-
-
-
-                active_query = query_variants[query_index % len(query_variants)]
-
-                batch_size = num_images_needed * self._batch_multiplier
-
-                try:
-
-                    candidates = source.search_candidates(active_query, batch_size)
-
-                except Exception as exc:
-
-                    logger.warning(
-
-                        "Source %r failed on batch %s: %s",
-
-                        source.name,
-
-                        batch_index,
-
-                        exc,
-
-                    )
-
-                    break
-
-
-
-                fresh_candidates = self._remember_candidates(candidates)
-
-                if not fresh_candidates:
-
-                    empty_batches += 1
-
-                    if empty_batches >= 2 and len(query_variants) > 1:
-
-                        query_index += 1
-
-                        empty_batches = 0
-
-                        continue
-
-                    if empty_batches >= 3:
-
-                        break
-
-                    continue
-
-
-
-                empty_batches = 0
-
-                staged = self._stage_candidate_batch(
-
-                    source,
-
-                    fresh_candidates,
-
-                    prompt,
-
-                    stage_queue,
-
-                    should_continue,
-
-                )
-
-                if staged == 0:
-
-                    empty_batches += 1
-
-                    if empty_batches >= 3:
-
-                        break
-
-
-
-        with ThreadPoolExecutor(max_workers=len(self._sources)) as executor:
-
-            futures = [
-
-                executor.submit(source_worker, source) for source in self._sources
-
+            self.abort.set()
+            self.search.close()
+            # In-flight jobs see ``abort`` and clean up after themselves, so
+            # the caller does not wait for slow servers it no longer needs.
+            self.page_pool.shutdown(wait=False, cancel_futures=True)
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            leftovers = [staged.path for staged in self.batch]
+            leftovers += [
+                staged.path
+                for future in self.downloads
+                if future.done()
+                and not future.cancelled()
+                and (staged := _result_or(future, None))
             ]
+            for path in leftovers:
+                _purge(path)
+        logger.info(
+            "Web retrieval finished: %s/%s accepted, %s candidates checked, %s pages scanned",
+            len(self.verified),
+            self.target,
+            self.scanned,
+            self.pages_scanned,
+        )
+        return self.verified, self.scanned
 
-            for future in as_completed(futures):
+    def _done(self) -> bool:
+        return len(self.verified) >= self.target or self.should_stop()
 
-                try:
-
-                    future.result()
-
-                except Exception as exc:
-
-                    logger.warning("Parallel source worker failed: %s", exc)
-
-
-
-    def _stage_candidate_batch(
-
-        self,
-
-        source: BaseImageDataset,
-
-        fresh_candidates: list[str],
-
-        prompt: str,
-
-        stage_queue: queue.Queue[_QueuedCandidate | object],
-
-        should_continue: Callable[[], bool],
-
-    ) -> int:
-
-        metadata_by_reference: dict[str, OpenverseImageMeta] | None = None
-
-        if isinstance(source, OpenverseDataset):
-
-            metadata_by_reference = source.last_batch_metadata()
-
-
-
-        batch_staged = resolve_references_parallel(
-
-            fresh_candidates,
-
-            self._cache_dir,
-
-            source_name=source.name,
-
-            metadata_by_reference=metadata_by_reference,
-
+    def _idle(self) -> bool:
+        """Nothing running or waiting, and no way to get more candidates."""
+        if self.downloads or self.pages or self.search_future or self.batch:
+            return False
+        budget_spent = self.submitted >= self.budget
+        return budget_spent or (
+            not self.queue and not self.deferred_pages and self.search.exhausted
         )
 
-        if not batch_staged:
+    def _schedule(self) -> None:
+        wanted_in_flight = self.p._workers * 2
+        low_water = wanted_in_flight * 2
+        if (
+            self.search_future is None
+            and not self.search.exhausted
+            and len(self.queue) < low_water
+        ):
+            self.search_future = self.pool.submit(self.search.next_round)
+        # Source pages are slower and yield fewer new pictures than search
+        # results, so they are only scraped when the queue runs low.
+        while (
+            self.deferred_pages
+            and len(self.queue) < low_water
+            and len(self.pages) < _PAGE_WORKERS
+        ):
+            candidate = self.deferred_pages.popleft()
+            self.pages.add(self.page_pool.submit(self._scan_page, candidate))
+            self.pages_scanned += 1
+        while (
+            self.queue
+            and len(self.downloads) < wanted_in_flight
+            and self.submitted < self.budget
+        ):
+            candidate = self.queue.popleft()
+            self.downloads.add(self.pool.submit(self._stage, candidate))
+            self.submitted += 1
 
-            return 0
+    def _wait_and_collect(self) -> None:
+        pending = set(self.downloads) | set(self.pages)
+        if self.search_future is not None:
+            pending.add(self.search_future)
+        if not pending:
+            return
+        done, _ = wait(pending, timeout=_POLL_SECONDS, return_when=FIRST_COMPLETED)
+        for future in done:
+            if future is self.search_future:
+                self.search_future = None
+                self._enqueue(_result_or(future, []), front=False)
+            elif future in self.pages:
+                self.pages.discard(future)
+                self._enqueue(_result_or(future, []), front=True)
+            else:
+                self.downloads.discard(future)
+                self._collect_staged(_result_or(future, None))
 
-
-
-        batch_staged = filter_retrieval_candidates(batch_staged)
-
-        if not batch_staged:
-
-            return 0
-
-
-
-        queued = 0
-
-        if self._clip is not None:
-
-            scored = self._clip.score_batch(batch_staged, prompt)
-
-            survivors = [
-
-                (path, score)
-
-                for path, score in scored
-
-                if score >= self._clip.threshold
-
-            ]
-
-            survivors.sort(key=lambda item: item[1], reverse=True)
-
-            survivor_paths = {path for path, _ in survivors}
-
-            for staged in batch_staged:
-
-                if staged not in survivor_paths:
-
-                    self._purge(staged)
-
-            for path, score in survivors:
-
-                if not should_continue():
-
-                    self._purge(path)
-
-                    continue
-
-                logger.debug("CLIP queued %s (score=%.3f)", path.name, score)
-
-                stage_queue.put(_QueuedCandidate(path=path, score=score))
-
-                queued += 1
-
+    def _enqueue(self, candidates: list[ImageCandidate], *, front: bool) -> None:
+        fresh = []
+        for candidate in candidates:
+            key = dedup_key(candidate.image_url)
+            if key in self.seen_urls:
+                continue
+            self.seen_urls.add(key)
+            fresh.append(candidate)
+        if front:
+            self.queue.extendleft(reversed(fresh))
         else:
+            self.queue.extend(fresh)
 
-            for staged in batch_staged:
+    def _collect_staged(self, staged: _Staged | None) -> None:
+        if staged is None:
+            return
+        self.scanned += 1
+        self._merge_existing_hashes()
+        if is_near_duplicate(staged.image_hash, self.seen_hashes, MINING_DUPLICATE_HAMMING):
+            logger.debug("Duplicate image skipped: %s", staged.candidate.image_url)
+            _purge(staged.path)
+            return
+        self.seen_hashes.append(staged.image_hash)
+        if not self.batch:
+            self.batch_started = time.monotonic()
+        self.batch.append(staged)
 
-                if not should_continue():
+    def _merge_existing_hashes(self) -> None:
+        if self.hash_future is not None and self.hash_future.done():
+            self.seen_hashes.extend(_result_or(self.hash_future, []))
+            self.hash_future = None
 
-                    self._purge(staged)
+    def _batch_ready(self) -> bool:
+        if not self.batch:
+            return False
+        if self.p._clip is None:
+            return True
+        return (
+            len(self.batch) >= self.p._clip.batch_size
+            or not self.downloads
+            or time.monotonic() - self.batch_started >= _SCORE_WAIT_SECONDS
+        )
 
-                    continue
+    # --- scoring & acceptance ---
 
-                stage_queue.put(_QueuedCandidate(path=staged, score=1.0))
-
-                queued += 1
-
-        return queued
-
-
-
-    @staticmethod
-
-    def _drain_stage_queue(stage_queue: queue.Queue[_QueuedCandidate | object]) -> None:
-
-        while True:
-
-            try:
-
-                item = stage_queue.get_nowait()
-
-            except queue.Empty:
-
+    def _score_batch(self) -> None:
+        batch, self.batch = self.batch, []
+        if self.p._clip is None:
+            ranked = [(staged, 1.0) for staged in batch]
+        else:
+            by_path = {staged.path: staged for staged in batch}
+            scored = self.p._clip.score_batch([staged.path for staged in batch], self.prompt)
+            ranked = sorted(
+                (
+                    (by_path[path], score)
+                    for path, score in scored
+                    if score >= self.p._clip.threshold
+                ),
+                key=lambda item: -item[1],
+            )
+        accepted_paths: set[Path] = set()
+        for staged, score in ranked:
+            if self._done():
                 break
+            if self._accept(staged, score):
+                accepted_paths.add(staged.path)
+        for staged in batch:
+            if staged.path not in accepted_paths:
+                _purge(staged.path)
 
-            if item is not _STAGE_SENTINEL and isinstance(item, _QueuedCandidate):
-
-                SmartRetrievalPipeline._purge(item.path)
-
-
-
-    @staticmethod
-
-    def _purge(path: Path) -> None:
-
+    def _accept(self, staged: _Staged, score: float) -> bool:
+        index = self.p._image_index_offset + len(self.verified) + 1
+        dest = self.p._images_dir / numbered_image_name(index)
         try:
+            shutil.move(str(staged.path), str(dest))
+        except OSError as exc:
+            logger.warning("Could not save %s: %s", dest.name, exc)
+            return False
+        _write_source_sidecar(dest, staged.candidate, score)
+        self.verified.append(dest)
+        self._maybe_scan_page(staged.candidate)
+        self.emit(f"Verified {len(self.verified)} of {self.target}", force=True)
+        return True
 
-            path.unlink(missing_ok=True)
+    def _maybe_scan_page(self, candidate: ImageCandidate) -> None:
+        page_url = candidate.page_url
+        if (
+            not page_url
+            or candidate.origin != "search"
+            or len(self.pages_requested) >= MINING_MAX_PAGES_TO_SCAN
+        ):
+            return
+        key = dedup_key(page_url)
+        if key in self.pages_requested:
+            return
+        self.pages_requested.add(key)
+        self.deferred_pages.append(candidate)
 
-        except OSError:
+    # --- worker jobs (run on pool threads) ---
 
-            pass
+    def _stage(self, candidate: ImageCandidate) -> _Staged | None:
+        if self.abort.is_set():
+            return None
+        raw = self.p._cache_dir / f"{uuid.uuid4().hex}.download"
+        urls = [candidate.image_url]
+        if candidate.thumbnail_url:
+            urls.append(candidate.thumbnail_url)
+        for url in urls:
+            try:
+                image_format = download_image(
+                    url,
+                    raw,
+                    referer=candidate.page_url,
+                    abort=self.abort,
+                )
+            except FetchError as exc:
+                logger.debug("Download failed for %s: %s", url, exc)
+                continue
+            staged = _prepare(raw, image_format, candidate)
+            if staged is not None and self.abort.is_set():
+                _purge(staged.path)
+                return None
+            if staged is not None:
+                return staged
+        _purge(raw)
+        return None
+
+    def _scan_page(self, candidate: ImageCandidate) -> list[ImageCandidate]:
+        page_url = candidate.page_url or ""
+        try:
+            if not allowed_by_robots(page_url, abort=self.abort):
+                logger.debug("robots.txt disallows %s", page_url)
+                return []
+            final_url, html = fetch_page(page_url, abort=self.abort)
+        except FetchError as exc:
+            logger.debug("Page scan failed for %s: %s", page_url, exc)
+            return []
+        images = extract_page_images(html, final_url, limit=MINING_IMAGES_PER_PAGE)
+        logger.info("Page %s: %s candidate images", final_url, len(images))
+        return [
+            ImageCandidate(
+                image_url=image.url,
+                page_url=final_url,
+                title=image.alt or candidate.title,
+                origin="page",
+                query=candidate.query,
+            )
+            for image in images
+        ]
+
+    # --- progress ---
+
+    def _status_detail(self) -> str:
+        if self.scanned == 0:
+            return f"Searching {SOURCE_LABEL}..."
+        return f"Checked {self.scanned} images ({len(self.verified)}/{self.target} kept)"
+
+    def emit(self, detail: str, *, force: bool = False) -> None:
+        if self.emit_cb is None:
+            return
+        now = time.monotonic()
+        if not force and now - self.last_progress < _PROGRESS_INTERVAL_SECONDS:
+            return
+        self.last_progress = now
+        self.emit_cb(
+            PipelineProgress(
+                verified=len(self.verified),
+                target=self.target,
+                scanned=self.scanned,
+                source="web",
+                detail=detail,
+            )
+        )
 
 
+def _prepare(raw: Path, image_format: str, candidate: ImageCandidate) -> _Staged | None:
+    path = raw.with_suffix(".jpg")
+    if not normalize_to_jpeg(raw, path, image_format=image_format, min_side=MINING_MIN_IMAGE_SIDE):
+        _purge(raw)
+        return None
+    if is_degenerate_retrieval_image(path):
+        _purge(path)
+        return None
+    image_hash = difference_hash(path)
+    if image_hash is None:
+        _purge(path)
+        return None
+    return _Staged(path=path, candidate=candidate, image_hash=image_hash)
+
+
+def _existing_hashes(images_dir: Path) -> list[int]:
+    hashes: list[int] = []
+    for path in list_sorted_images(images_dir)[:_EXISTING_HASH_LIMIT]:
+        image_hash = difference_hash(path)
+        if image_hash is not None:
+            hashes.append(image_hash)
+    return hashes
+
+
+def _write_source_sidecar(image_path: Path, candidate: ImageCandidate, score: float) -> None:
+    payload = {
+        "image_url": candidate.image_url,
+        "page_url": candidate.page_url,
+        "title": candidate.title,
+        "query": candidate.query,
+        "found_via": candidate.origin,
+        "clip_score": round(score, 4),
+    }
+    try:
+        image_path.with_suffix(".source.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logger.debug("Could not write source sidecar for %s: %s", image_path.name, exc)
+
+
+def _result_or(future: Future, default):
+    try:
+        return future.result()
+    except Exception as exc:
+        logger.debug("Retrieval job failed: %s", exc)
+        return default
+
+
+def _purge(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass

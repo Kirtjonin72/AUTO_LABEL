@@ -32,7 +32,6 @@ import 'package:autolabel/models/engine_config.dart';
 import 'package:autolabel/models/grid_explorer_sort.dart';
 import 'package:autolabel/models/label_annotation.dart';
 import 'package:autolabel/models/model_install_status.dart';
-import 'package:autolabel/models/retrieval_source.dart';
 import 'package:autolabel/providers/app_bootstrap_controller.dart';
 import 'package:autolabel/services/backend_process_manager.dart';
 import 'package:autolabel/services/runtime_bootstrap_service.dart';
@@ -106,11 +105,6 @@ class AppStateProvider extends ChangeNotifier {
   bool _labelImagesEnabled = false;
   DatasetImageSource _datasetImageSource = DatasetImageSource.web;
   String? _inputFolder;
-  List<RetrievalSourceOption> _retrievalSources = [];
-  final Set<String> _selectedRetrievalSourceIds = {};
-  String? _retrievalSourcesMessage;
-  String _miningContactEmail = '';
-  bool _miningContactConfigured = false;
   bool _miningTurboEnabled = false;
 
   // --- Models tab ---

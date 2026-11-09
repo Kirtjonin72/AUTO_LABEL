@@ -79,210 +79,38 @@ DEFAULT_ENGINE_CONFIG = {
 
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
 
-APP_CONTACT_EMAIL = os.getenv("APP_CONTACT_EMAIL", "").strip()
 
-_custom_user_agent = os.getenv("MINING_HTTP_USER_AGENT", "").strip()
+def _env_int(name: str, default: int, minimum: int) -> int:
+    return max(minimum, int(os.getenv(name, str(default))))
 
-if _custom_user_agent:
 
-    MINING_HTTP_USER_AGENT = _custom_user_agent
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes"}
 
-else:
 
-    _contact = APP_CONTACT_EMAIL or "unknown@localhost"
-
-    MINING_HTTP_USER_AGENT = f"AUTOLABEL/1.0 ({_contact}) Python-httpx"
-
-OPENVERSE_CLIENT_ID = os.getenv("OPENVERSE_CLIENT_ID", "").strip()
-
-OPENVERSE_CLIENT_SECRET = os.getenv("OPENVERSE_CLIENT_SECRET", "").strip()
-
-OPENVERSE_API_BASE = os.getenv("OPENVERSE_API_BASE", "https://api.openverse.org/v1").strip()
-
-OPENVERSE_SEARCH_DELAY_MS = max(
-
-    0, int(os.getenv("OPENVERSE_SEARCH_DELAY_MS", "200"))
-
-)
-
-MINING_ENABLE_OPENVERSE = os.getenv("MINING_ENABLE_OPENVERSE", "false").strip().lower() in {
-
-    "1",
-
-    "true",
-
-    "yes",
-
-}
-
-MINING_SEARCH_BATCH_SIZE = max(10, int(os.getenv("MINING_SEARCH_BATCH_SIZE", "50")))
-
-MINING_MAX_SEARCH_BATCHES = max(1, int(os.getenv("MINING_MAX_SEARCH_BATCHES", "20")))
-
-MINING_TURBO_MAX_SEARCH_BATCHES = max(
-
-    MINING_MAX_SEARCH_BATCHES,
-
-    int(os.getenv("MINING_TURBO_MAX_SEARCH_BATCHES", "50")),
-
-)
-
-MINING_DOWNLOAD_WORKERS = max(1, int(os.getenv("MINING_DOWNLOAD_WORKERS", "8")))
-
-WIKIMEDIA_DOWNLOAD_WORKERS = max(1, int(os.getenv("WIKIMEDIA_DOWNLOAD_WORKERS", "3")))
-
-WIKIMEDIA_MAX_CONCURRENT_DOWNLOADS = max(
-
-    1, min(3, int(os.getenv("WIKIMEDIA_MAX_CONCURRENT_DOWNLOADS", "3")))
-
-)
-
-WIKIMEDIA_API_REQUESTS_PER_MIN = max(
-
-    10, int(os.getenv("WIKIMEDIA_API_REQUESTS_PER_MIN", "180"))
-
-)
-
-WIKIMEDIA_DOWNLOAD_REQUESTS_PER_SEC = max(
-
-    0.5, float(os.getenv("WIKIMEDIA_DOWNLOAD_REQUESTS_PER_SEC", "4.5"))
-
-)
-
-WIKIMEDIA_THUMB_WIDTH = max(400, int(os.getenv("WIKIMEDIA_THUMB_WIDTH", "1200")))
-
-WIKIMEDIA_URL_QUEUE_REFILL = max(1, int(os.getenv("WIKIMEDIA_URL_QUEUE_REFILL", "10")))
-
+# --- Web image retrieval ---
+MINING_DOWNLOAD_WORKERS = _env_int("MINING_DOWNLOAD_WORKERS", 16, 1)
+MINING_PER_HOST_CONNECTIONS = _env_int("MINING_PER_HOST_CONNECTIONS", 4, 1)
 MINING_DOWNLOAD_TIMEOUT = max(5.0, float(os.getenv("MINING_DOWNLOAD_TIMEOUT", "20")))
+MINING_MAX_DOWNLOAD_BYTES = _env_int("MINING_MAX_DOWNLOAD_BYTES", 50 * 1024 * 1024, 1024)
+MINING_MAX_PAGE_BYTES = _env_int("MINING_MAX_PAGE_BYTES", 3 * 1024 * 1024, 64 * 1024)
+MINING_MIN_IMAGE_SIDE = _env_int("MINING_MIN_IMAGE_SIDE", 256, 32)
+MINING_SEARCH_PAGES = _env_int("MINING_SEARCH_PAGES", 8, 1)
+MINING_MAX_PAGES_TO_SCAN = _env_int("MINING_MAX_PAGES_TO_SCAN", 40, 0)
+MINING_IMAGES_PER_PAGE = _env_int("MINING_IMAGES_PER_PAGE", 12, 1)
+MINING_CANDIDATE_BUDGET_FACTOR = _env_int("MINING_CANDIDATE_BUDGET_FACTOR", 25, 2)
+MINING_DUPLICATE_HAMMING = _env_int("MINING_DUPLICATE_HAMMING", 6, 0)
+MINING_PHOTOS_ONLY = _env_flag("MINING_PHOTOS_ONLY", True)
 
-MINING_MAX_DOWNLOAD_BYTES = max(
-
-    1024, int(os.getenv("MINING_MAX_DOWNLOAD_BYTES", str(50 * 1024 * 1024)))
-
-)
-
-RETRIEVAL_BATCH_MULTIPLIER = max(1, int(os.getenv("RETRIEVAL_BATCH_MULTIPLIER", "3")))
-
-MINING_TURBO_BATCH_MULTIPLIER = max(
-
-    RETRIEVAL_BATCH_MULTIPLIER,
-
-    int(os.getenv("MINING_TURBO_BATCH_MULTIPLIER", "5")),
-
-)
-
-MINING_LOCAL_DIRS = os.getenv("MINING_LOCAL_DIRS", "").strip()
-
-HF_MINING_DATASETS = os.getenv("HF_MINING_DATASETS", "").strip()
-
-MINING_ENABLE_FIFTYONE = os.getenv("MINING_ENABLE_FIFTYONE", "false").strip().lower() in {
-
-    "1",
-
-    "true",
-
-    "yes",
-
-}
-
-FIFTYONE_DATASET = os.getenv("FIFTYONE_DATASET", "coco-2017").strip()
-
-FIFTYONE_SPLIT = os.getenv("FIFTYONE_SPLIT", "validation").strip()
-
-RETRIEVAL_CLIP_ENABLE = os.getenv("RETRIEVAL_CLIP_ENABLE", "true").strip().lower() in {
-
-    "1",
-
-    "true",
-
-    "yes",
-
-}
-
+RETRIEVAL_CLIP_ENABLE = _env_flag("RETRIEVAL_CLIP_ENABLE", True)
 RETRIEVAL_CLIP_MODEL = os.getenv(
-
     "RETRIEVAL_CLIP_MODEL",
-
     "openai/clip-vit-base-patch32",
-
 ).strip()
-
 RETRIEVAL_CLIP_THRESHOLD = float(os.getenv("RETRIEVAL_CLIP_THRESHOLD", "0.22"))
-
-RETRIEVAL_CLIP_BATCH_SIZE = max(1, int(os.getenv("RETRIEVAL_CLIP_BATCH_SIZE", "16")))
-
+RETRIEVAL_CLIP_BATCH_SIZE = _env_int("RETRIEVAL_CLIP_BATCH_SIZE", 16, 1)
 RETRIEVAL_CLIP_DEVICE = os.getenv("RETRIEVAL_CLIP_DEVICE", "cuda").strip().lower()
-
-RETRIEVAL_CLIP_IMAGE_SIZE = max(64, int(os.getenv("RETRIEVAL_CLIP_IMAGE_SIZE", "224")))
-
-
-
-
-
-def write_user_env_value(key: str, value: str) -> None:
-
-    """Persist or update a single key in user_data/.env."""
-
-    USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    lines: list[str] = []
-
-    if USER_ENV_PATH.is_file():
-
-        lines = USER_ENV_PATH.read_text(encoding="utf-8").splitlines()
-
-
-
-    prefix = f"{key}="
-
-    updated = False
-
-    new_lines: list[str] = []
-
-    for line in lines:
-
-        if line.startswith(prefix):
-
-            new_lines.append(f"{prefix}{value}")
-
-            updated = True
-
-        else:
-
-            new_lines.append(line)
-
-    if not updated:
-
-        new_lines.append(f"{prefix}{value}")
-
-
-
-    USER_ENV_PATH.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-
-
-
-
-
-def reload_mining_contact_config() -> None:
-
-    """Reload contact email and User-Agent after user_data/.env changes."""
-
-    global APP_CONTACT_EMAIL, MINING_HTTP_USER_AGENT
-
-    from backend.services.mining_contact import user_saved_contact_email
-
-    APP_CONTACT_EMAIL = user_saved_contact_email()
-
-    custom_user_agent = os.getenv("MINING_HTTP_USER_AGENT", "").strip()
-
-    if custom_user_agent:
-
-        MINING_HTTP_USER_AGENT = custom_user_agent
-
-    else:
-
-        contact = APP_CONTACT_EMAIL or "unknown@localhost"
-
-        MINING_HTTP_USER_AGENT = f"AUTOLABEL/1.0 ({contact}) Python-httpx"
-
-
+RETRIEVAL_CLIP_IMAGE_SIZE = _env_int("RETRIEVAL_CLIP_IMAGE_SIZE", 224, 64)

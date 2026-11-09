@@ -98,33 +98,19 @@ Place `.env` at the repo root. Per-user mining contact is stored in `user_data/.
 |----------|-------------------|---------|
 | `AUTOLABEL_BACKEND_TOKEN` | generated per Flutter launch | Required local API token. For manual two-terminal development, set the same non-empty value before starting Python and Flutter; do not persist a production token. |
 | `WEBSOCKET_MAX_MESSAGE_BYTES` | `1048576` | Maximum UTF-8 WebSocket message size; clamped to at least 1 KiB |
-| `HF_TOKEN` | — | SAM 3.1 bundling; Hugging Face dataset sources |
-| `APP_CONTACT_EMAIL` | — | **Required for Wikimedia web download** — contact email in HTTP User-Agent (set in UI → `user_data/.env`) |
-| `MINING_ENABLE_OPENVERSE` | `false` | Enable Openverse source (optional; avoid shared OAuth across clients) |
-| `OPENVERSE_CLIENT_ID` | — | Openverse OAuth client ID (only if Openverse enabled) |
-| `OPENVERSE_CLIENT_SECRET` | — | Openverse OAuth client secret |
-| `OPENVERSE_API_BASE` | `https://api.openverse.org/v1` | Openverse API base URL |
-| `OPENVERSE_SEARCH_DELAY_MS` | `200` | Delay between Openverse search pages (ms) |
-| `MINING_HTTP_USER_AGENT` | — | Optional full User-Agent override |
-| `WIKIMEDIA_THUMB_WIDTH` | `1200` | Wikimedia thumbnail width (px) for faster downloads |
-| `WIKIMEDIA_MAX_CONCURRENT_DOWNLOADS` | `3` | Max parallel Wikimedia file downloads (robot policy) |
-| `WIKIMEDIA_API_REQUESTS_PER_MIN` | `180` | API search token bucket (~10% under 200/min limit) |
-| `WIKIMEDIA_DOWNLOAD_REQUESTS_PER_SEC` | `4.5` | File download rate (~5 req/s policy) |
-| `WIKIMEDIA_URL_QUEUE_REFILL` | `10` | Refill URL queue when pending drops below this |
-| `WIKIMEDIA_DOWNLOAD_WORKERS` | `3` | Download thread pool (governor may reduce on 429) |
-| `MINING_SEARCH_BATCH_SIZE` | `50` | Wikimedia search batch (max 50/page) |
-| `MINING_MAX_SEARCH_BATCHES` | `20` | Max search batches per run |
-| `MINING_TURBO_MAX_SEARCH_BATCHES` | `50` | Max batches when Fast download is enabled |
-| `MINING_TURBO_BATCH_MULTIPLIER` | `5` | Candidate multiplier when Fast download is enabled |
-| `MINING_DOWNLOAD_WORKERS` | `8` | Parallel download workers (non-Wikimedia sources) |
-| `MINING_DOWNLOAD_TIMEOUT` | `20` | Per-download timeout (seconds) |
+| `HF_TOKEN` | — | SAM 3.1 checkpoint download (gated repo) |
+| `MINING_DOWNLOAD_WORKERS` | `16` | Parallel download workers (page scraping has its own 2 workers) |
+| `MINING_PER_HOST_CONNECTIONS` | `4` | Max simultaneous requests to one host |
+| `MINING_DOWNLOAD_TIMEOUT` | `20` | Per-request timeout (seconds) |
 | `MINING_MAX_DOWNLOAD_BYTES` | `52428800` | Maximum bytes accepted for one remote image (50 MiB; minimum 1 KiB) |
-| `RETRIEVAL_BATCH_MULTIPLIER` | `3` | Candidate batch sizing vs target N |
-| `MINING_LOCAL_DIRS` | — | Comma/semicolon local image roots |
-| `HF_MINING_DATASETS` | — | e.g. `cifar100,food101` |
-| `MINING_ENABLE_FIFTYONE` | `false` | Enable FiftyOne source |
-| `FIFTYONE_DATASET` | `coco-2017` | FiftyOne dataset name |
-| `FIFTYONE_SPLIT` | `validation` | FiftyOne split |
+| `MINING_MAX_PAGE_BYTES` | `3145728` | Maximum HTML bytes read when scraping a source page |
+| `MINING_MIN_IMAGE_SIDE` | `256` | Reject images whose shorter side is smaller (px) |
+| `MINING_SEARCH_PAGES` | `8` | Bing result pages fetched per query variant |
+| `MINING_MAX_PAGES_TO_SCAN` | `40` | Source pages scraped per run for more images |
+| `MINING_IMAGES_PER_PAGE` | `12` | Images taken from each scraped page |
+| `MINING_CANDIDATE_BUDGET_FACTOR` | `25` | Max candidates tried = max(200, N × factor) |
+| `MINING_DUPLICATE_HAMMING` | `6` | dHash distance at or below which two images are duplicates |
+| `MINING_PHOTOS_ONLY` | `true` | Ask Bing for photos only (no clip art / line drawings) |
 | `RETRIEVAL_CLIP_ENABLE` | `true` | CLIP filter for mining (agent errors if disabled and CLIP required) |
 | `RETRIEVAL_CLIP_MODEL` | `openai/clip-vit-base-patch32` | CLIP model id |
 | `RETRIEVAL_CLIP_THRESHOLD` | `0.22` | Minimum similarity to accept image |
@@ -157,13 +143,9 @@ Two modes (`CreateDatasetMode`), switched via segmented control:
 - **Off:** **Search prompt** field; button **Download images**; engine/export panels hidden (download-only layout)
 - **On:** **Prompt / class name** (or panoptic **things** + **stuff** prompts); button **Download and label**; engine + export panels visible
 
-**Help UI:** Info icon (ⓘ) next to **Create dataset** expands Wikimedia / panoptic help in an `InfoCallout` — same spacing pattern as export format rows (`LabelWithInfoRow`).
-
-**Wikimedia contact email:** Required before web download. Stored locally as `APP_CONTACT_EMAIL` in `user_data/.env` and sent in the HTTP User-Agent. Rate limits apply per client IP, not a shared API key.
+**Help UI:** Info icon (ⓘ) next to **Create dataset** expands web download / panoptic help in an `InfoCallout` — same spacing pattern as export format rows (`LabelWithInfoRow`).
 
 **Fast download:** Optional toggle skips CLIP filtering for higher throughput (less prompt accuracy).
-
-**Retrieval sources:** Multi-select chips, drag-to-reorder, All/None (`RetrievalSourceSelector`). Hidden when only one source is available.
 
 **Stop download:** **Stop** button visible during mining phase only. Cancels retrieval/download; if auto-labeling is on, labeling continues with images already downloaded.
 
@@ -175,28 +157,21 @@ Two modes (`CreateDatasetMode`), switched via segmented control:
 
 ### MINING AGENT & RETRIEVAL (current implementation)
 
-**Not** DuckDuckGo/Bing scraping. Implemented as **`GlobalMiningAgent`** + **`SmartRetrievalPipeline`**:
+Implemented as **`GlobalMiningAgent`** + **`WebImagePipeline`** (`backend/retrieval/`), modelled on Firecrawl's search/scrape techniques but only for images:
 
-1. **Sources** (priority order, configurable via UI + `.env`):
-   - **Wikimedia Commons** (default web source; requires user contact email; MediaWiki API; limits per client IP)
-   - **Openverse** (optional; `MINING_ENABLE_OPENVERSE=true` + OAuth; API-only)
-   - **Hugging Face datasets** (`HF_MINING_DATASETS`)
-   - **Local directories** (`MINING_LOCAL_DIRS`)
-   - **FiftyOne** (`MINING_ENABLE_FIFTYONE`, optional)
+1. **Search:** Bing Images (`web/search.py`) through `primp` with a Chrome TLS fingerprint (plain HTTP clients get results that ignore the query). The prompt is expanded into several variants (`photo`, `close up`, `outdoors`…), each paged, and every round is merged with reciprocal rank fusion (k=60).
 
-2. **Attribution:** Openverse downloads (when enabled) write `{n}.openverse.json` beside `{n}.jpg` with CC license metadata. Wikimedia images follow each file's Commons license.
+2. **Page scraping:** When an image is accepted, its source page is queued; pages are only scraped once search candidates run low. Each page is fetched (robots.txt respected) and parsed (`web/html_images.py`): header/nav/footer/aside/ads are skipped, `srcset`/`data-src`/`<picture>`/`og:image` are read and the largest variant is picked. Those candidates jump the queue.
 
-3. **Validation:** **CLIP** semantic scoring against the search prompt (skippable via **Fast download**) + degenerate/solid-color rejects (`image_quality.py`).
+3. **Downloads:** `web/fetch.py` — DNS-pinned public IPs on every redirect hop (SSRF-safe), browser headers + Referer, byte sniffing (HTML error pages rejected), retries with backoff on timeouts/429/5xx, per-host connection limits, fallback to the search thumbnail.
 
-4. **Download pool:** Async workers with timeouts; numbered filenames via `next_numbered_image_index`.
+4. **Quality:** min side 256 px, saved as real JPEG, degenerate-image check, perceptual-hash (dHash) dedup against the run **and** the existing dataset, then **CLIP** scoring against the prompt with negatives (drawing, logo, screenshot, text, map, diagram), skippable via **Fast download**.
 
-5. **Target N:** Verified counter increments on CLIP pass. Partial sets are allowed (warning in `agent_result`) unless stop yields zero images.
+5. **Provenance:** every accepted `{n}.jpg` gets a `{n}.source.json` with the image URL, page URL, title, query and CLIP score. Images keep their original copyright.
 
-6. **GPU handover:** CLIP unloaded before SAM/Florence labeling; progress events for model loading and preload.
+6. **Target N:** Verified counter increments on CLIP pass. Partial sets are allowed (warning in `agent_result`) unless stop yields zero images. Search and downloads start while CLIP is still loading.
 
-7. **Project routing:** With active project, mined images go to the project's **linked images folder**; master `annotations.json` stays in `user_data/projects/{id}/`. `sync_manifest_from_disk` runs after mining.
-
-**Multi-client distribution:** Do **not** ship one shared `OPENVERSE_CLIENT_ID` to all desktop installs — they share a global OAuth quota. Wikimedia uses each client's IP and their own contact email (`APP_CONTACT_EMAIL` in `user_data/.env`). Optional Openverse is for single-tenant installs or a future central proxy.
+7. **GPU handover:** CLIP unloaded before SAM/Florence labeling; progress events for model loading and preload. Project routing: with an active project, images go to the project's **linked images folder**; `sync_manifest_from_disk` runs after mining.
 
 8. **Temp cache:** Retrieval uses `tempfile` + cleanup — not a persistent mined-images purge API.
 
@@ -288,11 +263,11 @@ Create an **empty project** with only a name, then **Add images folder** from Ed
 
 | Context | Available formats | Default |
 |---------|-------------------|---------|
-| Pipeline detection | YOLO TXT, Pascal VOC | YOLO |
+| Pipeline detection | YOLO TXT, XML | YOLO |
 | Pipeline semantic | Semantic PNG, RLE JSON | Semantic PNG |
 | Pipeline instance | YOLO seg TXT, binary masks, RLE JSON | YOLO |
 | Pipeline panoptic | Panoptic COCO | Panoptic COCO |
-| Editor bbox | YOLO TXT, Pascal VOC | — |
+| Editor bbox | YOLO TXT, XML | — |
 | Editor segmentation | YOLO, binary masks, RLE, **semantic PNG** | — |
 
 **Export labels button states:** `Export labels` | `Update labels` | `No labels to export` | `Select export format(s)`.
@@ -339,9 +314,6 @@ Malformed envelopes are rejected instead of being dispatched.
 |---------|---------|
 | `ping` | Health check |
 | `update_engine_config` | VRAM model config |
-| `list_retrieval_sources` | Source metadata for UI |
-| `get_mining_contact` | Read Wikimedia contact email status |
-| `set_mining_contact` | Save contact email to `user_data/.env` |
 | `stop_agent` | Cancel mining download phase |
 | `list_projects` | List all projects |
 | `create_project` | Create project (name, mode, optional folders) |
@@ -424,7 +396,7 @@ The app was built greenfield in phases:
 4. **Phase 4:** Flutter workspaces, process manager, Create Dataset UI
 5. **Phase 5:** GPU canvas editor (CustomPainter), brush/SAM/bbox, undo, grid explorer
 
-*Legacy note:* Phase 3 originally described DuckDuckGo scraping + Florence guardrails — replaced by Openverse/HF/local/FiftyOne + CLIP validation.
+*Legacy note:* Phase 3 originally described DuckDuckGo scraping + Florence guardrails — replaced by Bing Images search + source-page scraping + CLIP validation (`WebImagePipeline`).
 
 ---
 
@@ -433,7 +405,7 @@ The app was built greenfield in phases:
 | Area | Files |
 |------|-------|
 | State | `app_state_provider.dart`, `websocket_service.dart`, `backend_process_manager.dart` |
-| Create | `create_dataset_workspace.dart`, `agent_control_panel.dart`, `label_folder_panel.dart`, `engine_config_panel.dart`, `export_format_panel.dart`, `retrieval_source_selector.dart` |
+| Create | `create_dataset_workspace.dart`, `agent_control_panel.dart`, `label_folder_panel.dart`, `engine_config_panel.dart`, `export_format_panel.dart` |
 | Projects | `projects_workspace.dart`, `create_project_dialog.dart`, `project_settings_dialog.dart` |
 | Editor | `easy_label_editor.dart`, `grid_explorer_page.dart`, `label_canvas.dart`, annotation painters |
 | Shared UI | `label_with_info_row.dart`, `prompt_field.dart`, `pipeline_prompt_fields.dart`, `info_callout.dart`, `export_labels_button.dart` |

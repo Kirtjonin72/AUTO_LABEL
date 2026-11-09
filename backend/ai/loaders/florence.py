@@ -42,6 +42,9 @@ class FlorenceModelHandle:
             local_files_only=True,
         ).to(self.device)
         self.model.eval()
+        if self.device == "cuda" and torch.cuda.is_available():
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
 
     def unload(self) -> None:
         self.model = None

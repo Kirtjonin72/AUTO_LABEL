@@ -70,7 +70,6 @@ backend token; manual development can supply the same token to both processes.
 | `models/label_annotation.dart` | Annotation: bbox, RLE mask, category, id. |
 | `models/editor_category.dart` | Thing/stuff category in editor. |
 | `models/agent_progress.dart` | Download agent phase and progress. |
-| `models/retrieval_source.dart` | Selectable web source (Wikimedia, etc.). |
 | `models/grid_explorer_sort.dart` | Grid explorer sort order. |
 | `models/runtime_manifest.dart` | Downloadable runtime manifest (CPU/CUDA). |
 
@@ -119,15 +118,13 @@ backend token; manual development can supply the same token to both processes.
 
 | File | Purpose |
 |------|---------|
-| `ui/widgets/dataset_control_panel.dart` | Create panel: Wikimedia email, sources, prompts, model, export. |
+| `ui/widgets/dataset_control_panel.dart` | Create panel: prompts, model, export. |
 | `ui/widgets/engine_config_panel.dart` | SAM model selector on Create. |
 | `ui/widgets/sam_model_selector.dart` | SAM dropdown in editor (SAM 2 only). |
 | `ui/widgets/model_manager_list.dart` | Install/Uninstall list per model category. |
 | `ui/widgets/manage_models_link.dart` | “Manage models →” link + “(not installed)” suffixes. |
-| `ui/widgets/mining_contact_field.dart` | Required Wikimedia contact email field. |
 | `ui/widgets/export_format_panel.dart` | YOLO/VOC/etc. format checkboxes. |
 | `ui/widgets/export_labels_button.dart` | Export/sync labels to disk button. |
-| `ui/widgets/retrieval_source_selector.dart` | Reorderable web source list. |
 | `ui/widgets/pipeline_prompt_fields.dart` | Prompt fields by pipeline mode. |
 | `ui/widgets/prompt_field.dart` | Text field with counter. |
 | `ui/widgets/prompt_help_text.dart` | Help copy for thing/stuff prompts. |
@@ -221,7 +218,6 @@ backend token; manual development can supply the same token to both processes.
 | `services/dataset_index.py` | Paginated image index. |
 | `services/dataset_paths.py` | Resolves project images/export paths. |
 | `services/image_paths.py` | Image path utilities. |
-| `services/mining_contact.py` | Wikimedia contact email in `user_data/.env`. |
 | `services/pipeline_mode.py` | Normalizes pipeline mode (detection/instance/…). |
 | `services/annotation_mode.py` | Bbox vs segmentation. |
 | `services/category_colors.py` | Category colors (sync with Flutter). |
@@ -259,22 +255,13 @@ backend token; manual development can supply the same token to both processes.
 
 | File | Purpose |
 |------|---------|
-| `retrieval/registry.py` | Available sources and UI metadata. |
-| `retrieval/pipeline.py` | Search → download → validation pipeline. |
-| `retrieval/validator.py` | Filters candidates (size, aspect ratio, duplicates). |
-| `retrieval/clip_scorer.py` | CLIP similarity: prompt vs image. |
-| `retrieval/resolver.py` | Resolves final image URL. |
-| `retrieval/http_client.py` | HTTP client with proper User-Agent. |
-| `retrieval/wikimedia_rate_governor.py` | Rate-limits Wikimedia requests per IP. |
-| `retrieval/image_quality.py` | Minimum resolution checks. |
-| `retrieval/openverse_auth.py` | Openverse OAuth (optional). |
-| `retrieval/openverse_metadata.py` | Openverse metadata. |
-| `retrieval/base.py` | Base image source interface. |
-| `retrieval/sources/wikimedia.py` | Wikimedia Commons MediaWiki API. |
-| `retrieval/sources/openverse.py` | Openverse API. |
-| `retrieval/sources/huggingface.py` | HF datasets (optional). |
-| `retrieval/sources/local_directory.py` | Local folder as source. |
-| `retrieval/sources/fiftyone_source.py` | FiftyOne integration (optional). |
+| `retrieval/pipeline.py` | `WebImagePipeline`: streaming search → download → normalize → dedup → CLIP; scrapes accepted images' pages for more. Writes `{n}.source.json`. |
+| `retrieval/clip_scorer.py` | CLIP similarity: prompt vs image, minus negatives (drawing, logo, screenshot…). |
+| `retrieval/image_quality.py` | Min side, JPEG normalization, degenerate check, dHash near-duplicates. |
+| `retrieval/web/search.py` | Bing Images via `primp` (Chrome TLS), query variants, RRF merge. |
+| `retrieval/web/html_images.py` | Extracts content images from HTML (srcset, lazy attrs, og:image), skipping boilerplate. |
+| `retrieval/web/fetch.py` | SSRF-safe fetch (DNS pinning per hop), byte sniffing, retries, per-host limits, robots.txt. |
+| `retrieval/web/urls.py` | `ImageCandidate`, URL dedup key, icon/logo/tracker filter. |
 
 ### Utilities
 
@@ -296,7 +283,7 @@ backend token; manual development can supply the same token to both processes.
    echo `request_id`, including stable error envelopes.
 4. **Two WebSocket patterns:** one persistent (editor RPC), ephemeral streams (agent/pipeline/download).
 5. **SAM 3 is Create/pipeline only;** editor uses SAM 2 point clicks.
-6. **Wikimedia email** required for web download; stored in `user_data/.env`.
+6. **Web download needs no account:** one source (Bing Images + source pages); every image keeps its provenance in `{n}.source.json`.
 
 ## Security, limits, and dependencies
 

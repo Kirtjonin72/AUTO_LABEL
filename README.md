@@ -34,15 +34,7 @@ memory and passes it to Python. If `AUTOLABEL_BACKEND_TOKEN` is already
 non-empty in Flutter's `Platform.environment`, Flutter reuses that value, which
 makes the two-terminal workflow possible.
 
-Create `.env` at the repo root only for optional features (HF token, Openverse, local dirs). **Web download uses Wikimedia Commons** and requires each user to enter their **contact email** in the app (stored in `user_data/.env` as `APP_CONTACT_EMAIL`).
-
-Optional Openverse (off by default — do not share one OAuth key across many clients):
-
-```env
-MINING_ENABLE_OPENVERSE=true
-OPENVERSE_CLIENT_ID=your_client_id
-OPENVERSE_CLIENT_SECRET=your_client_secret
-```
+Create `.env` at the repo root only for optional settings (HF token, CLIP, download tuning). **Web download searches Bing Images** for real photos, scrapes the source pages of accepted images for more of the same subject, de-duplicates them with a perceptual hash and filters them with CLIP. No account or API key is needed.
 
 See [`instructions.md`](instructions.md) for full configuration.
 
@@ -63,8 +55,7 @@ The script kills stale processes on port 8765 and runs `flutter run -d windows`.
 
 ```
 AUTOLABEL/
-├── .env                      # Optional config (HF, Openverse, CLIP, FiftyOne…)
-├── user_data/.env            # Per-install contact email (APP_CONTACT_EMAIL)
+├── .env                      # Optional config (HF token, CLIP, download tuning)
 ├── instructions.md           # Architecture, .env, WebSocket, user flows
 ├── licenses/                 # Legal text (also copied to frontend/assets/licenses/)
 ├── checkpoints/              # SAM weights (gitignored; sam3.1_multiplex.pt optional)
@@ -157,7 +148,7 @@ AUTOLABEL/
 
 ### `models/` — immutable data types
 
-JSON ↔ Dart models for projects, annotations, agent progress, retrieval sources, etc.
+JSON ↔ Dart models for projects, annotations, agent progress, etc.
 
 | File | Contents |
 |------|----------|
@@ -231,7 +222,6 @@ Main `AppStateProvider` responsibilities:
 | `engine_config_panel.dart` | SAM model + pipeline mode |
 | `export_format_panel.dart` | Format checkboxes + expandable help |
 | `export_labels_button.dart` | Export labels / Update labels |
-| `retrieval_source_selector.dart` | Mining source chips, reorder |
 | `pipeline_prompt_fields.dart` | Prompt fields per pipeline |
 | `label_with_info_row.dart` | Label row + ⓘ (YOLO TXT pattern) |
 | `prompt_field.dart` | TextField with floating label |
@@ -308,18 +298,13 @@ Main `AppStateProvider` responsibilities:
 
 | Module | Role |
 |--------|------|
-| `pipeline.py` | `SmartRetrievalPipeline`: search → filter → download until N |
-| `registry.py` | Available sources and order |
-| `clip_scorer.py` | CLIP similarity vs prompt |
-| `validator.py` | Orchestrates candidate validation |
-| `image_quality.py` | Rejects degenerate images |
-| `sources/wikimedia.py` | Wikimedia Commons MediaWiki API (default web source) |
-| `sources/openverse.py` | Openverse API (optional; CC commercial filter) |
-| `sources/huggingface.py` | HF datasets |
-| `sources/local_directory.py` | Local folders |
-| `sources/fiftyone_source.py` | FiftyOne (optional) |
-| `http_client.py` | HTTP client with User-Agent |
-| `resolver.py` | Resolves URLs to files |
+| `pipeline.py` | `WebImagePipeline`: search → download → normalize → dedup → CLIP until N, then scrape accepted images' pages for more |
+| `clip_scorer.py` | CLIP similarity vs prompt, with negatives (drawings, logos, screenshots, maps…) |
+| `image_quality.py` | Minimum size, JPEG normalization, degenerate-image check, dHash duplicates |
+| `web/search.py` | Bing Images (Chrome TLS via `primp`), query variants, reciprocal rank fusion |
+| `web/html_images.py` | Page image extraction: srcset/lazy/`<picture>`/og:image, boilerplate skipped |
+| `web/fetch.py` | SSRF-safe downloads: DNS pinning, byte sniffing, retries, per-host limits, robots.txt |
+| `web/urls.py` | Candidate model, URL normalization for dedup, icon/logo filter |
 
 ### `export/` — training formats
 

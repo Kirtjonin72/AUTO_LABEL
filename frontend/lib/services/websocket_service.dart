@@ -270,14 +270,6 @@ class BackendWebSocketService {
     );
   }
 
-  Future<Map<String, dynamic>> listRetrievalSources() {
-    return request(
-      'list_retrieval_sources',
-      {},
-      acceptTypes: ['retrieval_sources'],
-    );
-  }
-
   Future<Map<String, dynamic>> listModels() {
     return request(
       'list_models',
@@ -304,22 +296,6 @@ class BackendWebSocketService {
       terminalTypes: const {'model_download_complete', 'error'},
       timeout: const Duration(hours: 2),
       timeoutMessage: 'Model download timed out after 2 hours',
-    );
-  }
-
-  Future<Map<String, dynamic>> getMiningContact() {
-    return request(
-      'get_mining_contact',
-      {},
-      acceptTypes: ['mining_contact'],
-    );
-  }
-
-  Future<Map<String, dynamic>> setMiningContact(String email) {
-    return request(
-      'set_mining_contact',
-      {'email': email.trim()},
-      acceptTypes: ['mining_contact_updated', 'error'],
     );
   }
 

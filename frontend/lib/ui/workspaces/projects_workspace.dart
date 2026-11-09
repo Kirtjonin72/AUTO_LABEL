@@ -82,8 +82,13 @@ class ProjectsWorkspace extends StatelessWidget {
                               builder: (dialogContext) => AlertDialog(
                                 title: const Text('Delete project?'),
                                 content: Text(
-                                  'This removes "${project.name}" and its private annotations. '
-                                  'Exported files in ${project.exportDir} are not deleted.',
+                                  project.hasImagesDir &&
+                                          project.imagesDir.isNotEmpty
+                                      ? 'This permanently deletes "${project.name}", '
+                                          'its annotations, and the images in '
+                                          '${project.imagesDir}.'
+                                      : 'This permanently deletes "${project.name}" '
+                                          'and its annotations.',
                                 ),
                                 actions: [
                                   TextButton(

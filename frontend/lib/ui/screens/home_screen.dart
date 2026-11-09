@@ -1,6 +1,7 @@
 // Main screen: navigation rail + active workspace.
 //
 // Each AppWorkspace tab renders a different workspace (Projects, Create, …).
+import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/workspaces/controls_workspace.dart';
@@ -148,7 +149,26 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
-                const VerticalDivider(width: 1),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Container(
+                    width: 1,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(1),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          EditorTheme.border.withValues(alpha: 0),
+                          EditorTheme.border.withValues(alpha: 0.45),
+                          EditorTheme.border.withValues(alpha: 0.45),
+                          EditorTheme.border.withValues(alpha: 0),
+                        ],
+                        stops: const [0, 0.14, 0.86, 1],
+                      ),
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: switch (state.workspace) {
                     AppWorkspace.projects => const ProjectsWorkspace(),

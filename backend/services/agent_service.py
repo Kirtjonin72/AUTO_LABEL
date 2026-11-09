@@ -19,23 +19,9 @@ from backend.ai.segmentation_tasks import (
     preload_florence_if_needed,
     preload_segmentation_model,
 )
-from backend.config import (
-    MINING_MAX_SEARCH_BATCHES,
-    MINING_TURBO_BATCH_MULTIPLIER,
-    MINING_TURBO_MAX_SEARCH_BATCHES,
-    RETRIEVAL_BATCH_MULTIPLIER,
-)
 from backend.utils.image_io import next_numbered_image_index
 from backend.retrieval.clip_scorer import ClipScorer
-from backend.retrieval.pipeline import PipelineProgress, SmartRetrievalPipeline
-from backend.retrieval.registry import (
-    available_source_names,
-    missing_sources_message,
-    select_sources,
-    source_plan_message,
-)
-from backend.retrieval.validator import ClipValidator
-from backend.services.mining_contact import require_mining_contact_for_wikimedia
+from backend.retrieval.pipeline import SOURCE_LABEL, PipelineProgress, WebImagePipeline
 from backend.services.annotation_service import AnnotationService
 from backend.services.image_paths import resolve_images_dir
 from backend.services.pipeline_service import PipelineService
@@ -65,9 +51,7 @@ async def _run_retrieval_job(
     *,
     prompt: str,
     total_images: int,
-    mining_turbo: bool,
     images_dir: Path,
-    search_backends: list[str],
     progress_events: asyncio.Queue[dict[str, Any] | None],
     cache_dir: Path,
     clip_scorer: ClipScorer | None,
@@ -76,18 +60,6 @@ async def _run_retrieval_job(
 ) -> tuple[list[Path], int]:
     """Run retrieval and always terminate the progress event stream."""
     try:
-        sources = select_sources(cache_dir, search_backends)
-        if not sources:
-            return [], 0
-
-        if any(
-            name.lower() == "wikimedia" or name.lower().startswith("wikimedia:")
-            for name in search_backends
-        ):
-            from backend.retrieval.wikimedia_rate_governor import reset_governor
-
-            reset_governor()
-
         loop = asyncio.get_running_loop()
 
         def on_progress(progress: PipelineProgress) -> None:
@@ -104,25 +76,15 @@ async def _run_retrieval_job(
                 },
             )
 
-        pipeline = SmartRetrievalPipeline(
-            sources=sources,
-            validator=ClipValidator(clip_scorer),
+        pipeline = WebImagePipeline(
+            clip_scorer=clip_scorer,
             cache_dir=cache_dir,
             images_dir=images_dir,
-            batch_multiplier=(
-                MINING_TURBO_BATCH_MULTIPLIER
-                if mining_turbo
-                else RETRIEVAL_BATCH_MULTIPLIER
-            ),
-            max_batches_per_source=(
-                MINING_TURBO_MAX_SEARCH_BATCHES
-                if mining_turbo
-                else MINING_MAX_SEARCH_BATCHES
-            ),
-            clip_scorer=clip_scorer,
             image_index_offset=image_index_offset,
         )
-        return await run_in_ai_thread(
+        # Not the AI thread: searching and downloading start while CLIP loads;
+        # the first CLIP batch waits on the scorer's own load lock.
+        return await asyncio.to_thread(
             pipeline.run,
             prompt,
             total_images,
@@ -144,7 +106,6 @@ class AgentRequest:
     things_prompt: str = ""
     stuff_prompt: str = ""
     export_formats: list[str] = field(default_factory=list)
-    search_backends: list[str] = field(default_factory=list)
     mining_turbo: bool = False
     project_id: str | None = None
     images_dir: str | None = None
@@ -170,7 +131,6 @@ class AgentRequest:
             things_prompt=str(payload.get("things_prompt", "")).strip(),
             stuff_prompt=str(payload.get("stuff_prompt", "")).strip(),
             export_formats=list(payload.get("export_formats") or []),
-            search_backends=list(payload.get("search_backends") or []),
             mining_turbo=bool(payload.get("mining_turbo", False)),
             project_id=str(payload["project_id"]) if payload.get("project_id") else None,
             images_dir=str(payload["images_dir"]).strip() if payload.get("images_dir") else None,
@@ -236,17 +196,6 @@ class GlobalMiningAgent:
             }
             self._factory.update_config(engine_payload)
 
-        search_backends = request.search_backends or available_source_names()
-        if not search_backends:
-            yield {"type": "error", "message": missing_sources_message()}
-            return
-
-        try:
-            require_mining_contact_for_wikimedia(search_backends)
-        except ValueError as exc:
-            yield {"type": "error", "message": str(exc)}
-            return
-
         from backend.ai.model_catalog import (
             CLIP_MODEL_ID,
             assert_labeling_models_installed,
@@ -272,13 +221,7 @@ class GlobalMiningAgent:
                 yield {"type": "error", "message": str(exc)}
                 return
 
-        probe_cache = Path(tempfile.mkdtemp(prefix="autolabel_source_plan_"))
-        try:
-            planned_sources = select_sources(probe_cache, search_backends)
-            search_plan = source_plan_message(planned_sources)
-        finally:
-            shutil.rmtree(probe_cache, ignore_errors=True)
-
+        search_plan = f"Searching {SOURCE_LABEL}"
         output_dir, images_dir, project_id = _resolve_workspace_paths(request)
         annotation_service = AnnotationService()
         image_index_offset = next_numbered_image_index(images_dir)
@@ -329,14 +272,12 @@ class GlobalMiningAgent:
                 _run_retrieval_job(
                     prompt=request.prompt,
                     total_images=request.total_images,
-                    mining_turbo=request.mining_turbo,
                     images_dir=images_dir,
-                    search_backends=search_backends,
                     progress_events=progress_events,
                     cache_dir=mining_cache,
                     clip_scorer=clip_scorer,
                     image_index_offset=image_index_offset,
-                    should_stop=self._should_stop_mining,
+                    should_stop=self._cancel_event.is_set,
                 )
             )
             clip_wait_seconds = 0
@@ -351,6 +292,7 @@ class GlobalMiningAgent:
                     try:
                         await model_task
                     except Exception as exc:
+                        self._cancel_event.set()
                         mining_task.cancel()
                         logger.exception("Model warmup failed")
                         yield {
@@ -416,8 +358,8 @@ class GlobalMiningAgent:
                         message = "Download stopped before any image was saved."
                     elif scanned_count == 0:
                         message = (
-                            f"No usable candidates found for prompt {request.prompt!r}. "
-                            "Configure at least one retrieval source in .env."
+                            f"No usable images found on the web for {request.prompt!r}. "
+                            "Check your internet connection or try a different wording."
                         )
                     else:
                         message = (
@@ -456,7 +398,15 @@ class GlobalMiningAgent:
             if project_id:
                 from backend.services.project_service import ProjectService
 
-                paths = ProjectService().dataset_paths(project_id)
+                projects = ProjectService()
+                paths = projects.dataset_paths(project_id)
+                if paths.images_dir is None:
+                    await asyncio.to_thread(
+                        projects.update_project,
+                        project_id,
+                        images_dir=str(images_dir),
+                    )
+                    paths = projects.dataset_paths(project_id)
                 await asyncio.to_thread(
                     annotation_service.sync_manifest_from_disk,
                     paths,
@@ -684,9 +634,7 @@ class GlobalMiningAgent:
                 elif event.get("type") == "error":
                     yield event
         finally:
+            self._cancel_event.set()
             self._cancel_event = None
             shutil.rmtree(mining_cache, ignore_errors=True)
-
-    def _should_stop_mining(self) -> bool:
-        return self._cancel_event is not None and self._cancel_event.is_set()
 

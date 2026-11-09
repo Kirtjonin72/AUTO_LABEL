@@ -12,14 +12,14 @@ const _panopticPromptHelpLines =
     'Things prompt: text query for countable instances.\n\n'
     'Stuff prompt: text query for amorphous regions—one label per class.';
 
-const wikimediaDisclaimerText =
-    'Web download uses the official Wikimedia Commons MediaWiki API.\n\n'
-    'You must provide your contact email before downloading. It is stored '
-    'locally as APP_CONTACT_EMAIL and included in the HTTP User-Agent so '
-    'Wikimedia can reach you about automated access. Rate limits apply to '
-    'your internet connection (your IP), not a shared OAuth key.\n\n'
-    'Image licenses vary (CC-BY, public domain, etc.). You are responsible '
-    'for complying with each image license before publishing or commercial use.';
+const webDownloadDisclaimerText =
+    'Web download searches Bing Images for real photos of your prompt, then '
+    'scrapes the pages they come from for more pictures of the same subject. '
+    'Images are de-duplicated, saved as JPEG and, with CLIP on, filtered so '
+    'only on-topic photos are kept. Each image gets a .source.json file with '
+    'the URL and page it came from.\n\n'
+    'Images found on the web keep their original copyright. You are '
+    'responsible for checking each license before publishing or commercial use.';
 
 String promptHelpText(
   AppStateProvider state, {
@@ -38,10 +38,15 @@ String promptHelpText(
     return parts.join('\n\n');
   }
 
-  return wikimediaDisclaimerText;
+  return webDownloadDisclaimerText;
 }
 
 String datasetHelpText(AppStateProvider state) {
+  if (state.usesLocalFolder && !state.labelImagesEnabled) {
+    return 'Turn on Download to fetch images from the web, or Label to '
+        'annotate images that are already in the folder.';
+  }
+
   if (state.usesLocalFolder) {
     return labelFolderHelpText(state);
   }
@@ -53,7 +58,7 @@ String datasetHelpText(AppStateProvider state) {
     );
   }
 
-  return wikimediaDisclaimerText;
+  return webDownloadDisclaimerText;
 }
 
 String labelFolderHelpText(AppStateProvider state) {

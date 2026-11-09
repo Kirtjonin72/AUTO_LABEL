@@ -10,6 +10,7 @@ from PIL import Image
 from backend.ai.loaders.florence import FlorenceModelHandle
 
 TASK_PHRASE_GROUNDING = "<CAPTION_TO_PHRASE_GROUNDING>"
+_PHRASE_GROUNDING_MAX_TOKENS = 256
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ def _run_task(
             input_ids=inputs["input_ids"],
             pixel_values=inputs["pixel_values"],
             max_new_tokens=max_new_tokens,
-            num_beams=3,
+            num_beams=1,
             do_sample=False,
         )
 
@@ -73,7 +74,7 @@ def phrase_grounding(
     prompt: str,
 ) -> list[Detection]:
     task = f"{TASK_PHRASE_GROUNDING} {prompt.strip()}"
-    result = _run_task(handle, image, task)
+    result = _run_task(handle, image, task, max_new_tokens=_PHRASE_GROUNDING_MAX_TOKENS)
     bboxes = result.get("bboxes") or []
     labels = result.get("labels") or result.get("bboxes_labels") or []
     scores = _scores_from_result(result, len(bboxes))

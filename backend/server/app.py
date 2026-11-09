@@ -10,8 +10,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket
-from pydantic import BaseModel, Field
-
 from backend.config import HOST, PORT, WEBSOCKET_MAX_MESSAGE_BYTES
 from backend.server.service_container import ServiceContainer
 from backend.server.ws_handlers import dispatch_command
@@ -73,10 +71,6 @@ def origin_is_allowed(origin: str | None) -> bool:
         return False
 
 
-class MiningContactPayload(BaseModel):
-    email: str = Field(min_length=3, max_length=320)
-
-
 def create_app(*, backend_token: str | None = None) -> FastAPI:
     app = FastAPI(title="AUTOLABEL Backend", version="0.4.0")
     services = ServiceContainer()
@@ -94,7 +88,6 @@ def create_app(*, backend_token: str | None = None) -> FastAPI:
             "version": "0.4.0",
             "endpoints": {
                 "health": "/health",
-                "mining_contact": "/settings/mining-contact",
                 "websocket": f"ws://{HOST}:{PORT}/ws",
             },
         }
@@ -111,24 +104,6 @@ def create_app(*, backend_token: str | None = None) -> FastAPI:
             "challenge": challenge,
             "proof": health_proof(expected_token, challenge),
         }
-
-    @app.get("/settings/mining-contact")
-    async def get_mining_contact(_: None = Depends(authenticate)) -> dict[str, Any]:
-        from backend.services.mining_contact import get_mining_contact as read_contact
-
-        return read_contact()
-
-    @app.post("/settings/mining-contact")
-    async def set_mining_contact(
-        payload: MiningContactPayload,
-        _: None = Depends(authenticate),
-    ) -> dict[str, Any]:
-        from backend.services.mining_contact import set_mining_contact as save_contact
-
-        try:
-            return save_contact(str(payload.email))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

@@ -93,7 +93,7 @@ class AppConstants {
 
   static const exportFormatShortLabels = {
     'yolo': 'YOLO TXT',
-    'voc': 'Pascal VOC',
+    'voc': 'XML',
     'semantic_png': 'Semantic PNG',
     'rle': 'RLE JSON',
     'panoptic_coco': 'Panoptic COCO',
@@ -103,7 +103,7 @@ class AppConstants {
     'yolo':
         'One .txt per image. Each line is one object: class ID and normalized bbox or polygon (YOLO format).',
     'voc':
-        'One XML per image with axis-aligned bounding boxes in pixel coordinates (Pascal VOC).',
+        'One XML per image with axis-aligned bounding boxes in pixel coordinates.',
     'semantic_png':
         'One PNG per image: each pixel is a class label (semantic segmentation mask).',
     'rle':

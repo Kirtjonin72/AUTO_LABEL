@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/manage_models_link.dart';
@@ -41,36 +43,14 @@ class _ModelsWorkspaceState extends State<ModelsWorkspace> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (checkpointsDir != null) ...[
-              Text(
-                'SAM checkpoints',
-                style: EditorTheme.uiText(
-                  color: EditorTheme.muted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              SelectableText(
-                checkpointsDir,
-                style: EditorTheme.uiText(fontSize: 12),
-              ),
+              _StorageLocationRow(label: 'SAM checkpoints', path: checkpointsDir),
               const SizedBox(height: 12),
             ],
-            if (hfCacheDir != null) ...[
-              Text(
-                'Florence & CLIP cache',
-                style: EditorTheme.uiText(
-                  color: EditorTheme.muted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
+            if (hfCacheDir != null)
+              _StorageLocationRow(
+                label: 'Florence & CLIP cache',
+                path: hfCacheDir,
               ),
-              const SizedBox(height: 4),
-              SelectableText(
-                hfCacheDir,
-                style: EditorTheme.uiText(fontSize: 12),
-              ),
-            ],
           ],
         ),
         actions: [
@@ -250,6 +230,61 @@ class _SummaryBadge extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StorageLocationRow extends StatelessWidget {
+  const _StorageLocationRow({required this.label, required this.path});
+
+  final String label;
+  final String path;
+
+  Future<void> _openFolder(BuildContext context) async {
+    try {
+      await Directory(path).create(recursive: true);
+      await Process.run('explorer.exe', [path]);
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open folder: $error')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: EditorTheme.uiText(
+            color: EditorTheme.muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: SelectableText(
+                path,
+                style: EditorTheme.uiText(fontSize: 12),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Open in Explorer',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.folder_open, size: 18),
+              onPressed: () => _openFolder(context),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

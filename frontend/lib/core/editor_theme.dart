@@ -73,6 +73,7 @@ abstract final class EditorTheme {
       error: danger,
       onError: textStrong,
       outline: border,
+      outlineVariant: Color(0xFF243044),
       surfaceContainerHighest: panelElev,
     );
 

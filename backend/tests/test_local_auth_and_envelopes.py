@@ -71,15 +71,17 @@ def test_health_rejects_invalid_challenges(challenge: str | None) -> None:
     assert response.status_code == 400
 
 
-def test_settings_endpoint_requires_token() -> None:
+def test_health_endpoint_requires_token() -> None:
+    params = {"challenge": HEALTH_CHALLENGE}
     with TestClient(create_app(backend_token=TOKEN)) as client:
-        assert client.get("/settings/mining-contact").status_code == 401
+        assert client.get("/health", params=params).status_code == 401
         assert (
             client.get(
-                "/settings/mining-contact",
-                headers={TOKEN_HEADER: TOKEN},
+                "/health",
+                params=params,
+                headers={TOKEN_HEADER: "wrong"},
             ).status_code
-            == 200
+            == 401
         )
 
 

@@ -8,10 +8,14 @@ from typing import Any
 import httpx
 import pytest
 
-import backend.retrieval.resolver as resolver
+import backend.retrieval.web.fetch as fetch
+from backend.retrieval.web.fetch import FetchError
 from backend.server.service_container import GlobalJobGuard
 from backend.server.ws_handlers import handle_streaming_command
 from backend.services.annotation_service import _validate_brush_mask_dimensions
+
+
+_JPEG_BODY = b"\xff\xd8\xff\xe0" + b"x" * 2048
 
 
 def _dns_result(address: str) -> list[tuple[Any, ...]]:
@@ -22,27 +26,27 @@ def _dns_result(address: str) -> list[tuple[Any, ...]]:
 def test_remote_url_validation_blocks_non_http_and_private_dns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with pytest.raises(ValueError, match="HTTP and HTTPS"):
-        resolver._validate_remote_url("file:///etc/passwd")
+    with pytest.raises(FetchError, match="HTTP and HTTPS"):
+        fetch._validate_remote_url("file:///etc/passwd")
 
     monkeypatch.setattr(
-        resolver.socket,
+        fetch.socket,
         "getaddrinfo",
         lambda *args, **kwargs: _dns_result("127.0.0.1"),
     )
-    with pytest.raises(ValueError, match="non-public"):
-        resolver._validate_remote_url("https://images.example/image.jpg")
+    with pytest.raises(FetchError, match="non-public"):
+        fetch._validate_remote_url("https://images.example/image.jpg")
 
 
 def test_remote_url_validation_accepts_public_dns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        resolver.socket,
+        fetch.socket,
         "getaddrinfo",
         lambda *args, **kwargs: _dns_result("93.184.216.34"),
     )
-    pinned = resolver._validate_remote_url(
+    pinned = fetch._validate_remote_url(
         "https://upload.wikimedia.org:8443/image.jpg?size=large"
     )
 
@@ -67,25 +71,25 @@ def test_remote_url_validation_blocks_mapped_ipv4_non_public_addresses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        resolver.socket,
+        fetch.socket,
         "getaddrinfo",
         lambda *args, **kwargs: _dns_result(address),
     )
 
-    with pytest.raises(ValueError, match="non-public"):
-        resolver._validate_remote_url("https://images.example/image.jpg")
+    with pytest.raises(FetchError, match="non-public"):
+        fetch._validate_remote_url("https://images.example/image.jpg")
 
 
 def test_remote_url_validation_accepts_mapped_public_ipv4(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        resolver.socket,
+        fetch.socket,
         "getaddrinfo",
         lambda *args, **kwargs: _dns_result("::ffff:93.184.216.34"),
     )
 
-    pinned = resolver._validate_remote_url("https://images.example/image.jpg")
+    pinned = fetch._validate_remote_url("https://images.example/image.jpg")
 
     assert pinned.url == "https://[::ffff:93.184.216.34]/image.jpg"
     assert pinned.host_header == "images.example"
@@ -107,7 +111,7 @@ def test_download_validates_redirect_and_streams_to_disk(
                 headers={"location": "https://cdn.example/image.jpg"},
                 request=request,
             )
-        return httpx.Response(200, content=b"x" * 2048, request=request)
+        return httpx.Response(200, content=_JPEG_BODY, request=request)
 
     def getaddrinfo(host: str, *args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
         resolved_hosts.append(host)
@@ -118,11 +122,11 @@ def test_download_validates_redirect_and_streams_to_disk(
         return _dns_result(address)
 
     client = httpx.Client(transport=httpx.MockTransport(transport))
-    monkeypatch.setattr(resolver, "_DOWNLOAD_CLIENT", client)
-    monkeypatch.setattr(resolver.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(fetch, "_DOWNLOAD_CLIENT", client)
+    monkeypatch.setattr(fetch.socket, "getaddrinfo", getaddrinfo)
     destination = tmp_path / "image.jpg"
 
-    resolver._download_url("https://origin.example/start", destination)
+    fetch.download_image("https://origin.example/start", destination)
 
     assert resolved_hosts == ["origin.example", "cdn.example"]
     assert [str(request.url) for request in requests] == [
@@ -137,7 +141,7 @@ def test_download_validates_redirect_and_streams_to_disk(
         "origin.example",
         "cdn.example",
     ]
-    assert destination.read_bytes() == b"x" * 2048
+    assert destination.read_bytes() == _JPEG_BODY
     client.close()
 
 
@@ -156,7 +160,7 @@ def test_download_relative_redirect_re_resolves_logical_host(
                 headers={"location": "/final.jpg"},
                 request=request,
             )
-        return httpx.Response(200, content=b"x" * 2048, request=request)
+        return httpx.Response(200, content=_JPEG_BODY, request=request)
 
     def getaddrinfo(*args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
         nonlocal resolution_count
@@ -165,11 +169,11 @@ def test_download_relative_redirect_re_resolves_logical_host(
         return _dns_result(address)
 
     client = httpx.Client(transport=httpx.MockTransport(transport))
-    monkeypatch.setattr(resolver, "_DOWNLOAD_CLIENT", client)
-    monkeypatch.setattr(resolver.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(fetch, "_DOWNLOAD_CLIENT", client)
+    monkeypatch.setattr(fetch.socket, "getaddrinfo", getaddrinfo)
     destination = tmp_path / "image.jpg"
 
-    resolver._download_url("https://origin.example/start", destination)
+    fetch.download_image("https://origin.example/start", destination)
 
     assert [str(request.url) for request in requests] == [
         "https://93.184.216.34/start",
@@ -189,20 +193,20 @@ def test_download_size_cap_removes_partial_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def transport(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"x" * 2048, request=request)
+        return httpx.Response(200, content=_JPEG_BODY, request=request)
 
     client = httpx.Client(transport=httpx.MockTransport(transport))
-    monkeypatch.setattr(resolver, "_DOWNLOAD_CLIENT", client)
+    monkeypatch.setattr(fetch, "_DOWNLOAD_CLIENT", client)
     monkeypatch.setattr(
-        resolver.socket,
+        fetch.socket,
         "getaddrinfo",
         lambda *args, **kwargs: _dns_result("151.101.1.140"),
     )
-    monkeypatch.setattr(resolver, "MINING_MAX_DOWNLOAD_BYTES", 1500)
+    monkeypatch.setattr(fetch, "MINING_MAX_DOWNLOAD_BYTES", 1500)
     destination = tmp_path / "partial.jpg"
 
-    with pytest.raises(ValueError, match="size limit"):
-        resolver._download_url("https://cdn.example/image.jpg", destination)
+    with pytest.raises(FetchError, match="size limit"):
+        fetch.download_image("https://cdn.example/image.jpg", destination)
 
     assert not destination.exists()
     client.close()

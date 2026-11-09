@@ -32,6 +32,13 @@ _CLIP_NEGATIVE_VARIANTS = (
     "plain wallpaper",
     "color gradient",
     "color swatch",
+    "a drawing",
+    "a cartoon illustration",
+    "a logo",
+    "a screenshot of a website",
+    "a page of text",
+    "a map",
+    "a diagram",
 )
 
 _CLIP_NEGATIVE_MARGIN = 0.04
@@ -56,8 +63,21 @@ def _clip_text_variants(prompt: str) -> list[str]:
     return unique
 
 
-def _clip_negative_variants(_prompt: str) -> list[str]:
-    return list(_CLIP_NEGATIVE_VARIANTS)
+def _clip_negative_variants(prompt: str) -> list[str]:
+    """Negatives that do not describe what the user asked for (e.g. "map")."""
+    prompt_words = set(prompt.lower().split())
+    return [
+        negative
+        for negative in _CLIP_NEGATIVE_VARIANTS
+        if not prompt_words & set(negative.split()) - {"a", "of"}
+    ]
+
+
+def _normalized_embedding(output) -> torch.Tensor:
+    # transformers >= 5 returns a model output whose pooler_output holds the
+    # projected embedding; 4.x returned the tensor directly.
+    features = output if isinstance(output, torch.Tensor) else output.pooler_output
+    return features / features.norm(dim=-1, keepdim=True)
 
 
 def _resolve_clip_device(requested: str) -> str:
@@ -112,6 +132,10 @@ class ClipScorer:
     @property
     def threshold(self) -> float:
         return self._threshold
+
+    @property
+    def batch_size(self) -> int:
+        return self._batch_size
 
     def stats(self) -> tuple[int, int]:
         return self._scored, self._filtered
@@ -190,8 +214,8 @@ class ClipScorer:
         except ModelNotInstalledError:
             raise
         except Exception as exc:
-            logger.warning("CLIP batch scoring failed: %s", exc)
-            return []
+            logger.exception("CLIP batch scoring failed")
+            raise RuntimeError(f"CLIP filter failed: {exc}") from exc
 
     def _ensure_loaded(self) -> None:
         if self._model is not None and self._processor is not None:
@@ -241,8 +265,7 @@ class ClipScorer:
         )
         inputs = {key: value.to(self._device) for key, value in inputs.items()}
         with torch.inference_mode():
-            features = self._model.get_text_features(**inputs)
-            features = features / features.norm(dim=-1, keepdim=True)
+            features = _normalized_embedding(self._model.get_text_features(**inputs))
         self._text_cache[cache_key] = features
         return features
 
@@ -251,8 +274,7 @@ class ClipScorer:
         inputs = self._processor(images=images, return_tensors="pt")
         inputs = {key: value.to(self._device) for key, value in inputs.items()}
         with torch.inference_mode():
-            features = self._model.get_image_features(**inputs)
-            features = features / features.norm(dim=-1, keepdim=True)
+            features = _normalized_embedding(self._model.get_image_features(**inputs))
         return features
 
     def _load_image(self, path: Path) -> Image.Image:
