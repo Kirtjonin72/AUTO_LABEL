@@ -51,6 +51,23 @@ class AutolabelProject {
     );
   }
 
+  AutolabelProject copyWith({int? imageCount, bool? hasLabels}) {
+    return AutolabelProject(
+      id: id,
+      name: name,
+      imagesDir: imagesDir,
+      exportDir: exportDir,
+      annotationsDir: annotationsDir,
+      pipelineMode: pipelineMode,
+      annotationMode: annotationMode,
+      coverPath: coverPath,
+      coverRevision: coverRevision,
+      imageCount: imageCount ?? this.imageCount,
+      hasLabels: hasLabels ?? this.hasLabels,
+      hasImagesDir: hasImagesDir,
+    );
+  }
+
   Map<String, dynamic> toPayload() {
     return {
       'project_id': id,
