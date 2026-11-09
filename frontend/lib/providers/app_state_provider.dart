@@ -104,6 +104,7 @@ class AppStateProvider extends ChangeNotifier {
   String? _modelsHfCacheDir;
   int _modelsInstalledCount = 0;
   int _modelsTotalSizeBytes = 0;
+  String? _modelStatusError;
 
   String? _editorFolder;
   AutolabelProject? _activeProject;
@@ -240,6 +241,15 @@ class AppStateProvider extends ChangeNotifier {
   bool get miningTurboEnabled => _miningTurboEnabled;
   List<ModelInstallStatus> get modelInstallEntries =>
       List.unmodifiable(_modelInstallStatus.values);
+  String? get modelStatusError {
+    if (_modelStatusError != null) {
+      return _modelStatusError;
+    }
+    if (!_backendReady && !_initializing && _statusMessage != null) {
+      return _statusMessage;
+    }
+    return null;
+  }
   bool isModelInstalled(String modelId) =>
       _modelInstallStatus[modelId]?.installed ?? false;
   bool get selectedSegmentationModelInstalled {
@@ -626,8 +636,12 @@ class AppStateProvider extends ChangeNotifier {
     try {
       final response = await _webSocketService.listModels();
       if (response['type'] != 'models_status') {
+        _modelStatusError = response['message'] as String? ??
+            'Could not load model status';
+        notifyListeners();
         return;
       }
+      _modelStatusError = null;
       _modelsCheckpointsDir = response['checkpoints_dir'] as String?;
       _modelsHfCacheDir = response['hf_cache_dir'] as String?;
       _modelsInstalledCount = response['installed_count'] as int? ?? 0;
@@ -651,6 +665,7 @@ class AppStateProvider extends ChangeNotifier {
       }
     } catch (error) {
       debugPrint('Could not load model status: $error');
+      _modelStatusError = 'Could not load model status: $error';
     }
     notifyListeners();
   }

@@ -11,6 +11,8 @@ frontend/**/flutter_export_environment.sh
 
 # Project-specific
 user_data/
+/annotations.json
+/dataset_index.db
 backend/.venv/
 backend/.venv-cpu/
 backend/checkpoints/

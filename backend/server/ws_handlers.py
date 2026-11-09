@@ -74,9 +74,10 @@ async def dispatch_command(
 
     if command == "list_models":
         from backend.ai.model_catalog import list_models_status
-        from backend.utils.ai_executor import run_in_ai_thread
 
-        return correlated(await run_in_ai_thread(list_models_status))
+        # Filesystem-only scan: keep it off the AI thread so model loads and
+        # pipelines do not stall the Models tab.
+        return correlated(await asyncio.to_thread(list_models_status))
 
     response = handle_engine_command(command, payload, services)
     if response is not None:

@@ -112,7 +112,20 @@ class _ModelManagerListState extends State<ModelManagerList> {
             ),
           ),
         ],
-        if (entries.isEmpty)
+        if (entries.isEmpty && state.modelStatusError != null)
+          _LoadFailure(
+            message: state.modelStatusError!,
+            onRetry: state.initializing
+                ? null
+                : () {
+                    if (state.backendReady) {
+                      state.refreshModelStatus();
+                    } else {
+                      state.bootstrap();
+                    }
+                  },
+          )
+        else if (entries.isEmpty)
           Text(
             'Loading model status...',
             style: EditorTheme.uiText(color: EditorTheme.muted, fontSize: 13),
@@ -169,6 +182,34 @@ class _ModelManagerListState extends State<ModelManagerList> {
       return 'Requires Hugging Face access (gated model)';
     }
     return null;
+  }
+}
+
+class _LoadFailure extends StatelessWidget {
+  const _LoadFailure({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectableText(
+          message,
+          style: EditorTheme.uiText(color: EditorTheme.danger, fontSize: 13),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: onRetry,
+          child: Text(
+            'Retry',
+            style: EditorTheme.uiText(fontSize: 14, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ],
+    );
   }
 }
 

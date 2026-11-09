@@ -14,20 +14,33 @@ class ProjectPaths {
     if (macRelease != null) {
       return macRelease;
     }
-    for (final start in _startDirectories()) {
-      var dir = start;
-      for (var i = 0; i < 10; i++) {
-        if (_isProjectRoot(dir.path)) {
-          return dir.path;
+    final starts = _startDirectories();
+    // A build inside a source checkout (e.g. build\windows\...\Release) must
+    // use the checkout's backend\.venv, not look for a packaged runtime.
+    for (final matches in <bool Function(String)>[_isDevRoot, _isReleaseRoot]) {
+      for (final start in starts) {
+        final found = _findAncestor(start, matches);
+        if (found != null) {
+          return found;
         }
-        final parent = dir.parent;
-        if (parent.path == dir.path) {
-          break;
-        }
-        dir = parent;
       }
     }
     throw StateError('Could not locate AUTOLABEL install root');
+  }
+
+  static String? _findAncestor(Directory start, bool Function(String) matches) {
+    var dir = start;
+    for (var i = 0; i < 10; i++) {
+      if (matches(dir.path)) {
+        return dir.path;
+      }
+      final parent = dir.parent;
+      if (parent.path == dir.path) {
+        break;
+      }
+      dir = parent;
+    }
+    return null;
   }
 
   static List<Directory> _startDirectories() {
@@ -83,10 +96,6 @@ class ProjectPaths {
           File(p.join(path, 'autolabel')).existsSync();
     }
     return bundledBackendExecutable(path) != null;
-  }
-
-  static bool _isProjectRoot(String path) {
-    return _isDevRoot(path) || _isReleaseRoot(path);
   }
 
   static String appSupportRoot() {
