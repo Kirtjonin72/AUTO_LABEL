@@ -74,15 +74,25 @@ def allowed_formats(
     return set(EXPORT_FORMAT_LABELS)
 
 
+def yolo_export_dir(export_dir: Path) -> Path:
+    """YOLO .txt files live under labels/yolo_txt."""
+    return export_dir / "labels" / "yolo_txt"
+
+
+def xml_export_dir(export_dir: Path) -> Path:
+    """VOC XML files live under labels/xml."""
+    return export_dir / "labels" / "xml"
+
+
 def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
     base = Path(root)
     paths: dict[str, str] = {
         "coco_master": str(base / "annotations.json"),
     }
     if YOLO in formats:
-        paths[YOLO] = str(base / "labels")
+        paths[YOLO] = str(yolo_export_dir(base))
     if VOC in formats:
-        paths[VOC] = str(base / "voc")
+        paths[VOC] = str(xml_export_dir(base))
     if SEMANTIC_PNG in formats:
         paths[SEMANTIC_PNG] = str(base / "semantic_masks")
     if RLE in formats:
@@ -142,13 +152,37 @@ def list_existing_export_formats(
     allowed = list(formats or EXPORT_FORMAT_LABELS)
     existing: list[str] = []
     for fmt in allowed:
-        path_value = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
-        if not path_value:
-            continue
-        path = Path(path_value)
-        if _format_has_artifacts(path, fmt):
+        if _format_is_present(export_dir, fmt):
             existing.append(fmt)
     return existing
+
+
+def _format_is_present(export_dir: Path, fmt: str) -> bool:
+    current = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
+    if current and _format_has_artifacts(Path(current), fmt):
+        return True
+    if fmt == YOLO:
+        flat = export_dir / "labels"
+        return flat.is_dir() and any(
+            path.is_file()
+            and path.suffix.lower() == ".txt"
+            and path.name.lower() not in _SKIP_FILENAMES
+            for path in flat.iterdir()
+        )
+    if fmt == VOC:
+        old = export_dir / "voc"
+        return old.is_dir() and any(
+            path.is_file() and path.suffix.lower() == ".xml" for path in old.iterdir()
+        )
+    return False
+
+
+def _format_artifact_paths(export_dir: Path, fmt: str) -> list[Path]:
+    current = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
+    paths = [Path(current)] if current else []
+    if fmt == VOC:
+        paths.append(export_dir / "voc")
+    return paths
 
 
 def remove_export_format_files(export_dir: Path, fmt: str) -> bool:
@@ -162,24 +196,31 @@ def remove_export_format_files(export_dir: Path, fmt: str) -> bool:
                 removed = True
         return removed
 
-    path_value = export_summary_paths(str(export_dir), [fmt]).get(fmt, "")
-    if not path_value:
-        return False
-    path = Path(path_value)
-    if path.is_dir():
-        shutil.rmtree(path)
-        return True
-    if path.is_file():
-        path.unlink(missing_ok=True)
-        return True
-    return False
+    removed = False
+    for path in _format_artifact_paths(export_dir, fmt):
+        if fmt == YOLO and path == export_dir / "labels":
+            if not path.is_dir():
+                continue
+            for label in path.glob("*.txt"):
+                label.unlink(missing_ok=True)
+                removed = True
+            continue
+        if path.is_dir():
+            shutil.rmtree(path)
+            removed = True
+        elif path.is_file():
+            path.unlink(missing_ok=True)
+            removed = True
+    return removed
 
 
 def remove_export_artifacts_for_image(export_dir: Path, file_name: str) -> None:
     """Delete per-image export sidecars (YOLO/VOC/masks). Aggregate exports need re-sync."""
     stem = Path(file_name).stem
     candidates = [
+        yolo_export_dir(export_dir) / f"{stem}.txt",
         export_dir / "labels" / f"{stem}.txt",
+        xml_export_dir(export_dir) / f"{stem}.xml",
         export_dir / "voc" / f"{stem}.xml",
         export_dir / "semantic_masks" / f"{stem}.png",
     ]

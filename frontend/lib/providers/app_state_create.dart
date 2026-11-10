@@ -143,10 +143,10 @@ extension AppStateCreate on AppStateProvider {
 
   String? _validatePanopticPrompts() {
     if (_thingsPrompt.trim().isEmpty) {
-      return 'Enter a things prompt (countable objects, e.g. car, person)';
+      return 'Enter things to find, like car or person';
     }
     if (_stuffPrompt.trim().isEmpty) {
-      return 'Enter a stuff prompt (background, e.g. sky, road, grass)';
+      return 'Enter stuff to find, like sky, road, or grass';
     }
     return null;
   }
@@ -283,7 +283,7 @@ extension AppStateCreate on AppStateProvider {
         return panopticError;
       }
     } else if (_prompt.trim().isEmpty) {
-      return 'Enter a prompt describing what to label';
+      return 'Enter what to label';
     }
     if (_pipelineMode != 'detection' &&
         _isNoModel(_engineConfig.segmentationModel)) {

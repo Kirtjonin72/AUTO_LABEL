@@ -101,15 +101,15 @@ class AppConstants {
 
   static const exportFormatDescriptions = {
     'yolo':
-        'One .txt per image. Each line is one object: class ID and normalized bbox or polygon (YOLO format).',
+        'One .txt per image. Each line is one object: the class id, then a box or polygon, with values from 0 to 1.',
     'voc':
-        'One XML per image with axis-aligned bounding boxes in pixel coordinates.',
+        'One XML file per image. Each object is a box in pixels: the class name, then left, top, right, and bottom.',
     'semantic_png':
-        'One PNG per image: each pixel is a class label (semantic segmentation mask).',
+        'One PNG per image. Labeled pixels are 255. Background is 0.',
     'rle':
-        'COCO JSON with run-length encoded (RLE) binary masks—one instance per annotation.',
+        'One JSON file for the set. Each object has a class id and a mask written as runs of on and off pixels.',
     'panoptic_coco':
-        'COCO panoptic: RGB PNG (segment ID per pixel) + JSON with segments_info. ID 0 = unlabeled.',
+        'One color PNG per image, plus one JSON file. Each color marks one segment. The JSON lists its class. Black means unlabeled.',
   };
 
   static String exportFormatShortLabel(String id) =>

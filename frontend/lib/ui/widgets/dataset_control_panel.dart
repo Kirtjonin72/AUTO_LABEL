@@ -4,7 +4,6 @@ import 'package:autolabel/ui/widgets/engine_config_panel.dart';
 import 'package:autolabel/ui/widgets/export_format_panel.dart';
 import 'package:autolabel/ui/widgets/info_callout.dart';
 import 'package:autolabel/ui/widgets/label_with_info_row.dart';
-import 'package:autolabel/ui/widgets/manage_models_link.dart';
 import 'package:autolabel/ui/widgets/pipeline_prompt_fields.dart';
 import 'package:autolabel/ui/widgets/prompt_field.dart';
 import 'package:autolabel/ui/widgets/prompt_help_text.dart';
@@ -256,18 +255,6 @@ class _DatasetControlPanelState extends State<DatasetControlPanel> {
                 value: !state.miningTurboEnabled,
                 enabled: !running,
                 onChanged: (clipOn) => state.setMiningTurboEnabled(!clipOn),
-              ),
-              _SoftReveal(
-                visible: !state.showLabelingConfig,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: ManageModelsLink(
-                    enabled: !running,
-                    hint: state.needsClipInstallHint
-                        ? 'CLIP filtering is enabled but CLIP is not installed.'
-                        : null,
-                  ),
-                ),
               ),
               const SizedBox(height: 12),
               TextField(

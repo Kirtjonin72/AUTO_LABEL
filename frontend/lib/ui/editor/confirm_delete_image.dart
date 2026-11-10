@@ -2,20 +2,30 @@ import 'package:autolabel/core/editor_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-Future<bool> showConfirmDeleteImageDialog(
+class DeleteImageDecision {
+  const DeleteImageDecision({required this.updateLabels});
+
+  final bool updateLabels;
+}
+
+Future<DeleteImageDecision?> showConfirmDeleteImageDialog(
   BuildContext context,
-  String fileName,
-) async {
-  final confirmed = await showDialog<bool>(
+  String fileName, {
+  bool offerLabelUpdate = false,
+}) async {
+  var updateLabels = offerLabelUpdate;
+  final decision = await showDialog<DeleteImageDecision>(
     context: context,
     builder: (dialogContext) {
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.enter): () {
-            Navigator.of(dialogContext).pop(true);
+            Navigator.of(dialogContext).pop(
+              DeleteImageDecision(updateLabels: updateLabels),
+            );
           },
           const SingleActivator(LogicalKeyboardKey.escape): () {
-            Navigator.of(dialogContext).pop(false);
+            Navigator.of(dialogContext).pop();
           },
         },
         child: Focus(
@@ -26,15 +36,44 @@ Future<bool> showConfirmDeleteImageDialog(
               'Delete image?',
               style: TextStyle(color: EditorTheme.textStrong),
             ),
-            content: Text(
-              'This permanently removes "$fileName" from the dataset '
-              'and deletes all of its annotations.\n\n'
-              'Press Enter to confirm or Esc to cancel.',
-              style: const TextStyle(color: EditorTheme.text),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This permanently removes "$fileName" from the dataset '
+                  'and deletes all of its annotations.',
+                  style: const TextStyle(color: EditorTheme.text),
+                ),
+                if (offerLabelUpdate) ...[
+                  const SizedBox(height: 12),
+                  StatefulBuilder(
+                    builder: (context, setLocal) {
+                      return CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: updateLabels,
+                        onChanged: (value) {
+                          setLocal(() => updateLabels = value ?? false);
+                        },
+                        title: const Text(
+                          'Update exported labels',
+                          style: TextStyle(color: EditorTheme.text),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+                const SizedBox(height: 8),
+                const Text(
+                  'Press Enter to confirm or Esc to cancel.',
+                  style: TextStyle(color: EditorTheme.muted),
+                ),
+              ],
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
+                onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('Cancel'),
               ),
               FilledButton(
@@ -42,7 +81,9 @@ Future<bool> showConfirmDeleteImageDialog(
                 style: FilledButton.styleFrom(
                   backgroundColor: EditorTheme.danger,
                 ),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  DeleteImageDecision(updateLabels: updateLabels),
+                ),
                 child: const Text('Delete'),
               ),
             ],
@@ -51,5 +92,5 @@ Future<bool> showConfirmDeleteImageDialog(
       );
     },
   );
-  return confirmed ?? false;
+  return decision;
 }

@@ -131,47 +131,16 @@ class _ModelManagerListState extends State<ModelManagerList> {
             style: EditorTheme.uiText(color: EditorTheme.muted, fontSize: 13),
           )
         else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final sections = <Widget>[];
-              var sectionIndex = 0;
-              for (final category in _categoryOrder) {
-                final categoryEntries = grouped[category];
-                if (categoryEntries == null) {
-                  continue;
-                }
-                if (sectionIndex > 0) {
-                  sections.add(
-                    const Divider(height: 1, color: EditorTheme.border),
-                  );
-                }
-                sections.add(
-                  _CategorySection(
-                    title: _categoryLabels[category] ?? category,
-                    note: _categoryNote(category),
-                    entries: categoryEntries,
-                    maxWidth: constraints.maxWidth,
-                    enabled: widget.enabled,
-                    onInstall: _install,
-                    onUninstall: _uninstall,
-                  ),
-                );
-                sectionIndex++;
-              }
-
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  color: EditorTheme.panelElev,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: EditorTheme.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: sections,
-                ),
-              );
-            },
-          ),
+          for (final category in _categoryOrder)
+            if (grouped[category] != null)
+              _CategorySection(
+                title: _categoryLabels[category] ?? category,
+                note: _categoryNote(category),
+                entries: grouped[category]!,
+                enabled: widget.enabled,
+                onInstall: _install,
+                onUninstall: _uninstall,
+              ),
       ],
     );
   }
@@ -179,7 +148,7 @@ class _ModelManagerListState extends State<ModelManagerList> {
   String? _categoryNote(String category) {
     if (category == 'sam3') {
       // Gated repo: users must request access on Hugging Face and set HF_TOKEN.
-      return 'Requires Hugging Face access (gated model)';
+      return 'Needs Hugging Face access before it can download.';
     }
     return null;
   }
@@ -213,29 +182,11 @@ class _LoadFailure extends StatelessWidget {
   }
 }
 
-/// Column count that avoids orphan gaps (e.g. 4 models → 4 or 2+2, not 3+1).
-int _columnCount(int itemCount, double maxWidth) {
-  if (itemCount <= 1) {
-    return 1;
-  }
-  if (maxWidth >= 560 && itemCount <= 4) {
-    return itemCount;
-  }
-  if (itemCount.isEven) {
-    return 2;
-  }
-  if (itemCount == 3) {
-    return 3;
-  }
-  return 2;
-}
-
 class _CategorySection extends StatelessWidget {
   const _CategorySection({
     required this.title,
     this.note,
     required this.entries,
-    required this.maxWidth,
     required this.enabled,
     required this.onInstall,
     required this.onUninstall,
@@ -244,86 +195,75 @@ class _CategorySection extends StatelessWidget {
   final String title;
   final String? note;
   final List<ModelInstallStatus> entries;
-  final double maxWidth;
   final bool enabled;
   final Future<void> Function(String modelId) onInstall;
   final Future<void> Function(ModelInstallStatus entry) onUninstall;
 
   @override
   Widget build(BuildContext context) {
-    final columns = _columnCount(entries.length, maxWidth);
-    const gap = 12.0;
-    final rows = <Widget>[];
-
-    for (var i = 0; i < entries.length; i += columns) {
-      final rowEntries = entries.sublist(
-        i,
-        i + columns > entries.length ? entries.length : i + columns,
-      );
-      rows.add(
-        Padding(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            top: i == 0 ? 12 : 0,
-            bottom: gap,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var j = 0; j < rowEntries.length; j++) ...[
-                if (j > 0) const SizedBox(width: gap),
-                Expanded(
-                  child: _ModelTile(
-                    entry: rowEntries[j],
-                    enabled: enabled,
-                    onInstall: () => onInstall(rowEntries[j].id),
-                    onUninstall: () => onUninstall(rowEntries[j]),
-                  ),
-                ),
-              ],
-            ],
-          ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: EditorTheme.panelBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: EditorTheme.border),
         ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-          child: Row(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                title,
-                style: EditorTheme.uiText(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: EditorTheme.muted,
-                ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+          child: Text.rich(
+            TextSpan(
+              text: title,
+              style: EditorTheme.uiText(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: EditorTheme.muted,
               ),
-              if (note != null) ...[
-                Text(
-                  '  ·  $note',
-                  style: EditorTheme.uiText(
-                    fontSize: 13,
-                    color: EditorTheme.muted.withValues(alpha: 0.8),
+              children: [
+                if (note != null)
+                  TextSpan(
+                    text: '  ·  $note',
+                    style: EditorTheme.uiText(
+                      fontSize: 14,
+                      color: EditorTheme.muted.withValues(alpha: 0.8),
+                    ),
                   ),
-                ),
               ],
+            ),
+          ),
+        ),
+        for (final entry in entries)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: EditorTheme.panelElev,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: EditorTheme.border),
+              ),
+              child: _ModelRow(
+                entry: entry,
+                enabled: enabled,
+                onInstall: () => onInstall(entry.id),
+                onUninstall: () => onUninstall(entry),
+              ),
+            ),
+          ),
             ],
           ),
         ),
-        ...rows,
-        const SizedBox(height: 8),
-      ],
+      ),
     );
   }
 }
 
-class _ModelTile extends StatelessWidget {
-  const _ModelTile({
+class _ModelRow extends StatelessWidget {
+  const _ModelRow({
     required this.entry,
     required this.enabled,
     required this.onInstall,
@@ -337,162 +277,56 @@ class _ModelTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showInstall = !entry.installed && !entry.downloading;
-    final showRemove = entry.installed && !entry.downloading;
+    final size = entry.installed && entry.sizeBytes != null
+        ? formatModelBytes(entry.sizeBytes!)
+        : null;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: EditorTheme.panelBg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: EditorTheme.border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        entry.label,
-                        style: EditorTheme.uiText(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _metaLine(entry),
-                        style: EditorTheme.uiText(
-                          color: EditorTheme.muted,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (showInstall)
-                  TextButton(
-                    onPressed: enabled ? onInstall : null,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                    ),
-                    child: Text(
-                      'Install',
-                      style: EditorTheme.uiText(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  )
-                else if (showRemove)
-                  IconButton(
-                    onPressed: enabled ? onUninstall : null,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                    icon: Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: enabled ? EditorTheme.muted : EditorTheme.border,
-                    ),
-                    tooltip: 'Remove',
-                  ),
-              ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      child: Row(
+        children: [
+          Text(entry.label, style: EditorTheme.uiText(fontSize: 16)),
+          if (size != null) ...[
+            const SizedBox(width: 12),
+            Text(
+              size,
+              style: EditorTheme.uiText(color: EditorTheme.muted, fontSize: 15),
             ),
-            const SizedBox(height: 12),
-            _StatusLine(entry: entry),
-            if (entry.downloading) ...[
-              const SizedBox(height: 12),
-              LinearProgressIndicator(
-                value: entry.progress != null && entry.progress! > 0
-                    ? (entry.progress!.clamp(0, 100)) / 100
-                    : null,
-                minHeight: 3,
-                backgroundColor: EditorTheme.border,
-                color: EditorTheme.muted,
-              ),
-              if (entry.downloadMessage != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  entry.downloadMessage!,
-                  style: EditorTheme.uiText(
-                    color: EditorTheme.muted,
-                    fontSize: 10,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
           ],
-        ),
+          const Spacer(),
+          if (entry.downloading)
+            Text(
+              entry.progress != null && entry.progress! > 0
+                  ? '${entry.progress!.round()}%'
+                  : 'Downloading',
+              style: EditorTheme.uiText(color: EditorTheme.muted, fontSize: 15),
+            )
+          else if (entry.installed) ...[
+            Text(
+              'Installed',
+              style: EditorTheme.uiText(color: EditorTheme.success, fontSize: 15),
+            ),
+            IconButton(
+              tooltip: 'Remove',
+              visualDensity: VisualDensity.compact,
+              onPressed: enabled ? onUninstall : null,
+              icon: Icon(
+                Icons.delete_outline,
+                size: 20,
+                color: enabled ? EditorTheme.muted : EditorTheme.border,
+              ),
+            ),
+          ] else
+            TextButton(
+              onPressed: enabled ? onInstall : null,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Install'),
+            ),
+        ],
       ),
-    );
-  }
-
-  String _metaLine(ModelInstallStatus entry) {
-    if (entry.installed && entry.sizeBytes != null) {
-      return formatModelBytes(entry.sizeBytes!);
-    }
-    if (entry.downloading) {
-      return 'Downloading';
-    }
-    return 'Not on disk';
-  }
-}
-
-class _StatusLine extends StatelessWidget {
-  const _StatusLine({required this.entry});
-
-  final ModelInstallStatus entry;
-
-  @override
-  Widget build(BuildContext context) {
-    late final Color dot;
-    late final String label;
-
-    if (entry.downloading) {
-      dot = EditorTheme.muted;
-      label = entry.progress != null && entry.progress! > 0
-          ? '${entry.progress!.round()}%'
-          : 'In progress';
-    } else if (entry.installed) {
-      dot = EditorTheme.success;
-      label = 'Installed';
-    } else {
-      dot = EditorTheme.border;
-      label = 'Not installed';
-    }
-
-    return Row(
-      children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          label,
-          style: EditorTheme.uiText(
-            color: EditorTheme.muted,
-            fontSize: 13,
-          ),
-        ),
-      ],
     );
   }
 }

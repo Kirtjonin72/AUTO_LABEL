@@ -18,8 +18,10 @@ from backend.export.registry import (
     allowed_formats,
     remove_export_format_files,
     remove_export_artifacts_for_image,
+    yolo_export_dir,
 )
 from backend.export.yolo_import import _read_class_names, import_yolo_label_file
+from backend.services.disk_labels import absorb_disk_labels
 from backend.utils.coords import (
     bbox_xywh_pixels_from_xyxy_norm,
     bbox_xyxy_norm_from_xywh_pixels,
@@ -110,6 +112,29 @@ def reconcile_single_image(
     ):
         image["width"] = actual_width
         image["height"] = actual_height
+
+
+def drop_unused_default_object(builder: CocoBuilder) -> bool:
+    """Remove the placeholder class created for empty projects.
+
+    Leaves a class named object alone once something uses it, or once the
+    project has any other class.
+    """
+    categories = list(builder.data.get("categories") or [])
+    if len(categories) != 1:
+        return False
+    category = categories[0]
+    if str(category.get("name") or "").strip().lower() != "object":
+        return False
+    category_id = int(category.get("id") or 0)
+    used = any(
+        int(ann.get("category_id") or -1) == category_id
+        for ann in builder.data.get("annotations") or []
+    )
+    if used:
+        return False
+    builder.data["categories"] = []
+    return True
 
 
 def sync_images(builder: CocoBuilder, images_dir: Path) -> None:
@@ -404,6 +429,32 @@ class AnnotationService:
         session.dataset_index = index
         return index
 
+    @staticmethod
+    def _labeled_by_file_name(builder: CocoBuilder) -> dict[str, bool]:
+        labeled_ids = {
+            int(ann["image_id"])
+            for ann in builder.data.get("annotations") or []
+        }
+        labeled: dict[str, bool] = {}
+        for image in builder.data.get("images") or []:
+            file_name = str(image.get("file_name") or "")
+            if not file_name:
+                continue
+            labeled[file_name] = int(image["id"]) in labeled_ids
+        return labeled
+
+    def _refresh_index_labels(
+        self,
+        index: DatasetIndex,
+        builder: CocoBuilder,
+        coco_mtime_ns: int,
+    ) -> bool:
+        """Update labeled flags without restatting or rewriting the manifest."""
+        return index.update_labeled(
+            self._labeled_by_file_name(builder),
+            coco_mtime_ns=coco_mtime_ns,
+        )
+
     def _dataset_index_for_session(
         self,
         paths: DatasetPaths,
@@ -424,11 +475,11 @@ class AnnotationService:
         )
         index = session.dataset_index or self._open_index(paths)
         session.dataset_index = index
-        if rebuild or not index.is_fresh(
+        images_match = index.images_match(
             image_count=count,
             images_max_mtime_ns=max_mtime,
-            coco_mtime_ns=coco_mtime,
-        ):
+        )
+        if rebuild or not images_match:
             index = self._rebuild_dataset_index(
                 paths,
                 builder,
@@ -438,6 +489,17 @@ class AnnotationService:
                 images_max_mtime_ns=max_mtime,
                 coco_mtime_ns=coco_mtime,
             )
+        elif index.get_meta("coco_mtime_ns") != str(coco_mtime):
+            if not self._refresh_index_labels(index, builder, coco_mtime):
+                index = self._rebuild_dataset_index(
+                    paths,
+                    builder,
+                    images_dir,
+                    session,
+                    image_count=count,
+                    images_max_mtime_ns=max_mtime,
+                    coco_mtime_ns=coco_mtime,
+                )
         return index
 
     def load_dataset(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1124,6 +1186,12 @@ class AnnotationService:
             deleted_mtime_ns = int(image_path.stat().st_mtime_ns)
             image_path.unlink()
             self._invalidate_images_scan(paths.images_dir)
+        sidecar = (
+            paths.annotations_path.parent
+            / "sources"
+            / f"{Path(file_name).stem}.source.json"
+        )
+        sidecar.unlink(missing_ok=True)
 
         builder.data["images"] = [
             entry
@@ -1268,6 +1336,13 @@ class AnnotationService:
                 coco_mtime_ns=coco_mtime,
             ):
                 builder = CocoBuilder.from_file(coco_path)
+                if absorb_disk_labels(builder, images_dir, paths.export_dir):
+                    builder.save(coco_path)
+                    imported_yolo = bool(builder.data.get("annotations"))
+                    coco_mtime = int(coco_path.stat().st_mtime_ns)
+                if drop_unused_default_object(builder):
+                    builder.save(coco_path)
+                    coco_mtime = int(coco_path.stat().st_mtime_ns)
                 self._touch_session(
                     paths,
                     builder,
@@ -1278,6 +1353,7 @@ class AnnotationService:
                 )
                 if file_name:
                     reconcile_single_image(builder, images_dir, file_name)
+                index.close()
                 return builder, images_dir, imported_yolo
 
             builder = CocoBuilder.from_file(coco_path)
@@ -1289,8 +1365,15 @@ class AnnotationService:
                 )
                 if images_manifest_stale:
                     sync_images(builder, images_dir)
+                if absorb_disk_labels(builder, images_dir, paths.export_dir):
+                    imported_yolo = bool(builder.data.get("annotations"))
+                    builder.save(coco_path)
+                    coco_mtime = int(coco_path.stat().st_mtime_ns)
                 if reconcile_image_dimensions(builder, images_dir):
                     builder.data.setdefault("info", {})["dimensions_reconciled"] = True
+                    builder.save(coco_path)
+                    coco_mtime = int(coco_path.stat().st_mtime_ns)
+                if drop_unused_default_object(builder):
                     builder.save(coco_path)
                     coco_mtime = int(coco_path.stat().st_mtime_ns)
             self._touch_session(
@@ -1303,15 +1386,18 @@ class AnnotationService:
             )
             if file_name:
                 reconcile_single_image(builder, images_dir, file_name)
+            index.close()
             return builder, images_dir, imported_yolo
 
-        class_names = _read_class_names(paths.export_dir / "labels")
+        labels_dir = yolo_export_dir(paths.export_dir)
+        if not (labels_dir / "classes_yolo.txt").is_file():
+            labels_dir = paths.export_dir / "labels"
+        class_names = _read_class_names(labels_dir)
         categories = [
             {"id": index + 1, "name": name}
             for index, name in enumerate(class_names)
         ]
         builder = CocoBuilder(categories)
-        labels_dir = paths.export_dir / "labels"
 
         for path in list_sorted_images(images_dir):
             size = read_image_size(path)
@@ -1537,7 +1623,7 @@ class AnnotationService:
         if coco_path.is_file():
             builder = CocoBuilder.from_file(coco_path)
         else:
-            builder = CocoBuilder([{"id": 1, "name": "object"}])
+            builder = CocoBuilder([])
 
         sync_images(builder, images_dir)
 
@@ -1549,7 +1635,7 @@ class AnnotationService:
         if coco_path.is_file():
             return CocoBuilder.from_file(coco_path)
 
-        builder = CocoBuilder([{"id": 1, "name": "object"}])
+        builder = CocoBuilder([])
         builder.save(coco_path)
         return builder
 
@@ -1576,12 +1662,6 @@ class AnnotationService:
         export_formats = payload.get("export_formats")
         builder, _, _ = self._ensure_dataset(paths)
         annotation_count = len(builder.data.get("annotations") or [])
-        if annotation_count == 0:
-            return {
-                "type": "error",
-                "message": "No labels to export. Create annotations in the editor first.",
-            }
-
         export_scope = self._export_format_scope(payload, paths, builder.data)
         requested = list(export_formats) if export_formats else None
         formats = self._dataset_export_formats(payload, paths, builder, requested=requested)
@@ -1868,7 +1948,15 @@ class AnnotationService:
                 preserve_caches=False,
             )
             session = self._sessions[key]
-            self._rebuild_dataset_index(paths, builder, images_dir, session)
+            coco_mtime = (
+                int(paths.annotations_path.stat().st_mtime_ns)
+                if paths.annotations_path.is_file()
+                else 0
+            )
+            index = session.dataset_index or self._open_index(paths)
+            session.dataset_index = index
+            if not self._refresh_index_labels(index, builder, coco_mtime):
+                self._rebuild_dataset_index(paths, builder, images_dir, session)
             self._invalidate_session_indexes(session)
             labeled_count = session.dataset_index.labeled_count() if session.dataset_index else 0
         else:

@@ -46,8 +46,8 @@ class _LicensesScreenState extends State<LicensesScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'AUTOLABEL uses CLIP for image retrieval, SAM 2.1, and optionally SAM 3.1. '
-            'By using segmentation features you agree to the applicable model licenses below.',
+            'This app uses CLIP to filter downloads, SAM 2.1, and SAM 3.1 if you install it. '
+            'Using those models means you accept the licenses below.',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
           const SizedBox(height: 20),

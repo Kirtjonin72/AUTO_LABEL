@@ -312,6 +312,7 @@ class BackendWebSocketService {
     String? name,
     String? imagesDir,
     String? exportDir,
+    String? datasetDir,
     String pipelineMode = 'detection',
   }) {
     return request(
@@ -322,6 +323,8 @@ class BackendWebSocketService {
           'images_dir': imagesDir.trim(),
         if (exportDir != null && exportDir.trim().isNotEmpty)
           'export_dir': exportDir.trim(),
+        if (datasetDir != null && datasetDir.trim().isNotEmpty)
+          'dataset_dir': datasetDir.trim(),
         'pipeline_mode': pipelineMode,
       },
       acceptTypes: ['project_created'],

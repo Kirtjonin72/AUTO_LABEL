@@ -52,6 +52,7 @@ async def _run_retrieval_job(
     prompt: str,
     total_images: int,
     images_dir: Path,
+    sources_dir: Path,
     progress_events: asyncio.Queue[dict[str, Any] | None],
     cache_dir: Path,
     clip_scorer: ClipScorer | None,
@@ -80,6 +81,7 @@ async def _run_retrieval_job(
             clip_scorer=clip_scorer,
             cache_dir=cache_dir,
             images_dir=images_dir,
+            sources_dir=sources_dir,
             image_index_offset=image_index_offset,
         )
         # Not the AI thread: searching and downloading start while CLIP loads;
@@ -140,12 +142,13 @@ class AgentRequest:
 
 def _resolve_workspace_paths(
     request: AgentRequest,
-) -> tuple[Path, Path, str | None]:
+) -> tuple[Path, Path, Path, str | None]:
     """
-    Return (pipeline/export root, mined images folder, optional project_id).
+    Return (pipeline/export root, mined images folder, source sidecars, optional project_id).
 
     When a project is active, annotations live in private project storage and
     mined images go to the project's images folder (not export_dir/images).
+    Provenance files go in the project's sources folder, not beside the images.
     """
     if request.project_id:
         from backend.services.project_service import ProjectService
@@ -157,12 +160,12 @@ def _resolve_workspace_paths(
         else:
             images_dir = resolve_images_dir(images_dir)
         images_dir.mkdir(parents=True, exist_ok=True)
-        return paths.export_dir, images_dir, request.project_id
+        return paths.export_dir, images_dir, paths.annotations_path.parent / "sources", request.project_id
 
     base = Path(request.output_dir)
     images_dir = base / "images"
     images_dir.mkdir(parents=True, exist_ok=True)
-    return base, images_dir, None
+    return base, images_dir, base / "sources", None
 
 
 class GlobalMiningAgent:
@@ -222,7 +225,7 @@ class GlobalMiningAgent:
                 return
 
         search_plan = f"Searching {SOURCE_LABEL}"
-        output_dir, images_dir, project_id = _resolve_workspace_paths(request)
+        output_dir, images_dir, sources_dir, project_id = _resolve_workspace_paths(request)
         annotation_service = AnnotationService()
         image_index_offset = next_numbered_image_index(images_dir)
         images_dir.mkdir(parents=True, exist_ok=True)
@@ -273,6 +276,7 @@ class GlobalMiningAgent:
                     prompt=request.prompt,
                     total_images=request.total_images,
                     images_dir=images_dir,
+                    sources_dir=sources_dir,
                     progress_events=progress_events,
                     cache_dir=mining_cache,
                     clip_scorer=clip_scorer,

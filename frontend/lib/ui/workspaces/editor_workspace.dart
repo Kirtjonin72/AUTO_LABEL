@@ -56,8 +56,8 @@ class _EditorBlockedOverlay extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Automatic labeling is running. The editor will unlock when '
-                  'labeling finishes or you stop it from Create.',
+                  'Labeling is running. The editor opens again when it finishes, '
+                  'or when you stop it from Create.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: EditorTheme.muted,
                         height: 1.45,

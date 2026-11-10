@@ -39,6 +39,7 @@ extension AppStateProjects on AppStateProvider {
     String? name,
     String? imagesDir,
     String? exportDir,
+    String? datasetDir,
     String pipelineMode = 'detection',
   }) async {
     if (!_backendReady) {
@@ -49,6 +50,7 @@ extension AppStateProjects on AppStateProvider {
         name: name,
         imagesDir: imagesDir,
         exportDir: exportDir,
+        datasetDir: datasetDir,
         pipelineMode: pipelineMode,
       );
       if (response['type'] == 'error') {

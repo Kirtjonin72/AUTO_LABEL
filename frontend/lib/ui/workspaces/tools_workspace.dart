@@ -11,7 +11,7 @@ class ToolsWorkspace extends StatelessWidget {
         Text('Tools', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 8),
         Text(
-          'Additional utilities will appear here in a future update.',
+          'Nothing here yet.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
       ],

@@ -69,8 +69,8 @@ class ProjectsWorkspace extends StatelessWidget {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text(
-                                    'Editor is locked while automatic labeling '
-                                    'is running. Stop it from Create first.',
+                                    'Labeling is running. Stop it from Create '
+                                    'before opening a project.',
                                   ),
                                 ),
                               );

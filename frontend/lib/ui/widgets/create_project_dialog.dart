@@ -18,6 +18,7 @@ class CreateProjectDialog extends StatefulWidget {
 
 class _CreateProjectDialogState extends State<CreateProjectDialog> {
   final _nameController = TextEditingController();
+  final _datasetController = TextEditingController();
   final _imagesController = TextEditingController();
   final _exportController = TextEditingController();
   final _picker = const FolderPickerService();
@@ -28,9 +29,36 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
   @override
   void dispose() {
     _nameController.dispose();
+    _datasetController.dispose();
     _imagesController.dispose();
     _exportController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDataset() async {
+    final path = await _picker.pickDirectory(
+      description: 'Select an existing dataset folder',
+    );
+    if (path == null) {
+      return;
+    }
+    _datasetController.text = path;
+    if (_nameController.text.trim().isEmpty) {
+      _nameController.text = _nameFromDatasetFolder(path);
+    }
+    setState(() {});
+  }
+
+  String _nameFromDatasetFolder(String path) {
+    final parts = path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty);
+    final names = parts.toList();
+    if (names.isEmpty) {
+      return '';
+    }
+    if (names.last.toLowerCase() == 'images' && names.length > 1) {
+      return names[names.length - 2];
+    }
+    return names.last;
   }
 
   Future<void> _pickImages() async {
@@ -63,6 +91,9 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
           exportDir: _exportController.text.trim().isEmpty
               ? null
               : _exportController.text,
+          datasetDir: _datasetController.text.trim().isEmpty
+              ? null
+              : _datasetController.text,
           pipelineMode: _pipelineMode,
         );
     if (!mounted) {
@@ -105,43 +136,63 @@ class _CreateProjectDialogState extends State<CreateProjectDialog> {
               enabled: !_creating,
               onChanged: (mode) => setState(() => _pipelineMode = mode),
             ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _imagesController,
+              enabled: !_creating,
+              decoration: InputDecoration(
+                labelText: 'Images folder',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: 'Browse',
+                  onPressed: _creating ? null : _pickImages,
+                  icon: const Icon(Icons.folder_open),
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
+            TextField(
+              controller: _exportController,
+              enabled: !_creating,
+              decoration: InputDecoration(
+                labelText: 'Export folder',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: 'Browse',
+                  onPressed: _creating ? null : _pickExport,
+                  icon: const Icon(Icons.folder_open),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
             TextButton.icon(
-              onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
+              onPressed: _creating
+                  ? null
+                  : () => setState(() => _showAdvanced = !_showAdvanced),
               icon: Icon(_showAdvanced ? Icons.expand_less : Icons.expand_more),
-              label: Text(_showAdvanced
-                  ? 'Hide optional folders'
-                  : 'Optional: set folders now'),
+              label: Text(
+                _showAdvanced ? 'Hide existing dataset' : 'Existing dataset',
+              ),
             ),
             if (_showAdvanced) ...[
               const SizedBox(height: 4),
               TextField(
-                controller: _imagesController,
+                controller: _datasetController,
+                enabled: !_creating,
                 decoration: InputDecoration(
-                  labelText: 'Images folder',
+                  labelText: 'Existing dataset',
+                  hintText: 'Folder that already has images and labels',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
+                    tooltip: 'Browse',
+                    onPressed: _creating ? null : _pickDataset,
                     icon: const Icon(Icons.folder_open),
-                    onPressed: _pickImages,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _exportController,
-                decoration: InputDecoration(
-                  labelText: 'Export folder',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.folder_open),
-                    onPressed: _pickExport,
                   ),
                 ),
               ),
               const SizedBox(height: 8),
               Text(
-                'annotations.json is kept privately under user_data/projects. '
-                'Only labels and masks are written to the export folder.',
+                'Use this to open a dataset that already has images and labels.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],

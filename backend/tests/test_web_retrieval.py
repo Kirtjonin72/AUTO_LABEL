@@ -265,7 +265,8 @@ def test_pipeline_dedups_numbers_and_writes_sidecars(
     assert scanned == 5
     hashes = {difference_hash(path) for path in verified}
     assert len(hashes) == 3
-    sidecar = json.loads((images_dir / "0002.source.json").read_text(encoding="utf-8"))
+    sidecar = json.loads((tmp_path / "sources" / "0002.source.json").read_text(encoding="utf-8"))
+    assert not (images_dir / "0002.source.json").exists()
     assert sidecar["image_url"] == "https://x.example/a.jpg"
     assert sidecar["found_via"] == "search"
     assert [p.verified for p in progress] == sorted(p.verified for p in progress)

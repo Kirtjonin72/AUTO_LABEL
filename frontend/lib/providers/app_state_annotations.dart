@@ -11,6 +11,10 @@ extension AppStateAnnotations on AppStateProvider {
     if (_activeDatasetDir == null || image == null) {
       return;
     }
+    if (_editorCategories.isEmpty) {
+      _flashEditorToast('Add a class first');
+      return;
+    }
 
     final targetFileName = image.fileName;
     final category = activeCategory;
@@ -57,6 +61,10 @@ extension AppStateAnnotations on AppStateProvider {
     final image = currentDatasetImage;
     if (_activeDatasetDir == null || image == null) {
       _flashEditorToast('Image not ready yet');
+      return;
+    }
+    if (_editorCategories.isEmpty) {
+      _flashEditorToast('Add a class first');
       return;
     }
 
@@ -161,6 +169,10 @@ extension AppStateAnnotations on AppStateProvider {
     }
     final image = currentDatasetImage;
     if (_activeDatasetDir == null || image == null || strokePoints.length < 2) {
+      return false;
+    }
+    if (_editorCategories.isEmpty) {
+      _flashEditorToast('Add a class first');
       return false;
     }
 

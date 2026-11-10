@@ -284,7 +284,7 @@ List<Widget> _buildEditorFormatSections(
   if (exported.isEmpty && pending.isEmpty) {
     widgets.add(
       Text(
-        'No export formats available for this pipeline mode.',
+        'This mode has no export formats.',
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: EditorTheme.muted,
             ),

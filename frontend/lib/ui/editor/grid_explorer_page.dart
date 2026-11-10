@@ -385,9 +385,13 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
       return;
     }
 
-    final confirmed =
-        await showConfirmDeleteImageDialog(context, image.fileName);
-    if (confirmed != true || !mounted) {
+    final decision = await showConfirmDeleteImageDialog(
+      context,
+      image.fileName,
+      offerLabelUpdate: provider.hasExportedLabels ||
+          provider.existingExportFormats.isNotEmpty,
+    );
+    if (decision == null || !mounted) {
       return;
     }
 
@@ -399,6 +403,9 @@ class _GridExplorerPageState extends State<GridExplorerPage> {
       );
       if (!mounted || !deleted) {
         return;
+      }
+      if (decision.updateLabels) {
+        await provider.syncExportedLabels();
       }
 
       _syncDisplayOrderAfterDelete(datasetIndex);

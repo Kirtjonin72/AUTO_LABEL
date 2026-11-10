@@ -80,6 +80,7 @@ class WebImagePipeline:
         clip_scorer: ClipScorer | None,
         cache_dir: Path,
         images_dir: Path,
+        sources_dir: Path | None = None,
         image_index_offset: int = 0,
         engine: ImageSearchEngine | None = None,
         workers: int = MINING_DOWNLOAD_WORKERS,
@@ -87,6 +88,7 @@ class WebImagePipeline:
         self._clip = clip_scorer
         self._cache_dir = cache_dir
         self._images_dir = images_dir
+        self._sources_dir = sources_dir or (images_dir.parent / "sources")
         self._image_index_offset = max(0, image_index_offset)
         self._engine = engine or BingImageSearch()
         self._workers = max(1, workers)
@@ -328,7 +330,7 @@ class _Run:
         except OSError as exc:
             logger.warning("Could not save %s: %s", dest.name, exc)
             return False
-        _write_source_sidecar(dest, staged.candidate, score)
+        _write_source_sidecar(self.p._sources_dir, dest.name, staged.candidate, score)
         self.verified.append(dest)
         self._maybe_scan_page(staged.candidate)
         self.emit(f"Verified {len(self.verified)} of {self.target}", force=True)
@@ -449,7 +451,12 @@ def _existing_hashes(images_dir: Path) -> list[int]:
     return hashes
 
 
-def _write_source_sidecar(image_path: Path, candidate: ImageCandidate, score: float) -> None:
+def _write_source_sidecar(
+    sources_dir: Path,
+    image_name: str,
+    candidate: ImageCandidate,
+    score: float,
+) -> None:
     payload = {
         "image_url": candidate.image_url,
         "page_url": candidate.page_url,
@@ -458,13 +465,15 @@ def _write_source_sidecar(image_path: Path, candidate: ImageCandidate, score: fl
         "found_via": candidate.origin,
         "clip_score": round(score, 4),
     }
+    path = sources_dir / f"{Path(image_name).stem}.source.json"
     try:
-        image_path.with_suffix(".source.json").write_text(
+        sources_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
     except OSError as exc:
-        logger.debug("Could not write source sidecar for %s: %s", image_path.name, exc)
+        logger.debug("Could not write source sidecar for %s: %s", image_name, exc)
 
 
 def _result_or(future: Future, default):

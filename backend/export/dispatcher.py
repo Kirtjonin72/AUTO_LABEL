@@ -11,6 +11,8 @@ from backend.export.registry import (
     VOC,
     YOLO,
     normalize_export_formats,
+    xml_export_dir,
+    yolo_export_dir,
 )
 from backend.export.rle import export_coco_to_rle_json
 from backend.export.semantic_png import export_coco_to_semantic_png
@@ -34,16 +36,17 @@ def export_dataset(
     summary: dict[str, Any] = {"formats": formats}
 
     if YOLO in formats:
-        files, lines, class_names = export_coco_to_yolo_labels(coco, root / "labels")
+        yolo_dir = yolo_export_dir(root)
+        files, lines, class_names = export_coco_to_yolo_labels(coco, yolo_dir)
         summary[YOLO] = {
-            "dir": str(root / "labels"),
+            "dir": str(yolo_dir),
             "files_written": files,
             "annotation_lines": lines,
             "class_names": class_names,
         }
 
     if VOC in formats:
-        summary[VOC] = export_coco_to_voc(coco, root / "voc")
+        summary[VOC] = export_coco_to_voc(coco, xml_export_dir(root))
 
     if SEMANTIC_PNG in formats:
         summary[SEMANTIC_PNG] = export_coco_to_semantic_png(coco, root)

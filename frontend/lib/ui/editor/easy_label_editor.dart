@@ -29,12 +29,20 @@ Future<void> _confirmDeleteEditorImage(BuildContext context) async {
     return;
   }
 
-  final confirmed = await showConfirmDeleteImageDialog(context, image.fileName);
-  if (confirmed != true || !context.mounted) {
+  final decision = await showConfirmDeleteImageDialog(
+    context,
+    image.fileName,
+    offerLabelUpdate: provider.hasExportedLabels ||
+        provider.existingExportFormats.isNotEmpty,
+  );
+  if (decision == null || !context.mounted) {
     return;
   }
 
-  await provider.deleteCurrentImage();
+  final deleted = await provider.deleteCurrentImage();
+  if (deleted && decision.updateLabels && context.mounted) {
+    await provider.syncExportedLabels();
+  }
 }
 
 Future<void> _openEditorGridExplorer(BuildContext context) async {
@@ -792,7 +800,9 @@ class _EditorTopBar extends StatelessWidget {
 
     final detailLine = total == 0
         ? 'Open a folder from the sidebar'
-        : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
+        : state.editorCategories.isEmpty
+            ? 'Add a class to start labeling'
+            : 'Active class: ${category.name}${tool == EditorInteractionTool.eraser ? ' · Eraser ON' : ''}';
 
     return Container(
       height: EditorTheme.topBarHeight,
@@ -898,7 +908,7 @@ class _EditorStage extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'This project has no images yet. Configure folders from Projects.',
+                'This project has no images yet. Set the folders in Projects.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: EditorTheme.muted,
                       height: 1.4,

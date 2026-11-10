@@ -184,12 +184,14 @@ def handle_project_command(
                 name=str(payload.get("name") or ""),
                 images_dir=payload.get("images_dir"),
                 export_dir=payload.get("export_dir"),
+                dataset_dir=payload.get("dataset_dir"),
                 pipeline_mode=payload.get("pipeline_mode"),
                 annotation_mode=payload.get("annotation_mode"),
             )
-        except (KeyError, ValueError, FileNotFoundError):
+        except (KeyError, ValueError, FileNotFoundError) as exc:
             logger.exception("Could not create project")
-            return _error("PROJECT_CREATE_FAILED", "Could not create the project.")
+            message = str(exc).strip() or "Could not create the project."
+            return _error("PROJECT_CREATE_FAILED", message)
 
     if command == "update_project":
         try:

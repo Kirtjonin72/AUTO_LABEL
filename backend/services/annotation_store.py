@@ -10,7 +10,7 @@ from backend.services.dataset_paths import DatasetPaths
 class AnnotationStore:
     """Debounced COCO persistence."""
 
-    _DEBOUNCE_SECONDS = 0
+    _DEBOUNCE_SECONDS = 2.0
 
     def __init__(self) -> None:
         self._pending: dict[str, tuple[CocoBuilder, float]] = {}

@@ -13,6 +13,7 @@ import numpy as np
 
 from backend.config import PROJECTS_DIR
 from backend.services.annotation_mode import set_annotation_mode
+from backend.services.dataset_layout import infer_dataset_layout
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.dataset_paths import DatasetPaths
 from backend.services.project_storage import migrate_stray_annotations
@@ -94,7 +95,7 @@ class ProjectService:
         payload = {
             "images": [],
             "annotations": [],
-            "categories": [{"id": 1, "name": "object", "isthing": 1}],
+            "categories": [],
             "info": {
                 "export_formats": default_formats,
                 "annotation_mode": annotation_mode,
@@ -197,17 +198,24 @@ class ProjectService:
         name: str,
         images_dir: str | None = None,
         export_dir: str | None = None,
+        dataset_dir: str | None = None,
         pipeline_mode: str | None = None,
         annotation_mode: str | None = None,
     ) -> dict[str, Any]:
-        normalized_name = name.strip() or self._suggest_name()
+        inferred_name = ""
+        images_path: Path | None = None
+        export_resolved: str | None = None
+        if dataset_dir and str(dataset_dir).strip():
+            images_path, export_path, inferred_name = infer_dataset_layout(dataset_dir)
+            export_resolved = str(export_path)
+
+        normalized_name = name.strip() or inferred_name or self._suggest_name()
         normalized_pipeline = normalize_pipeline_mode(
             pipeline_mode,
             annotation_mode=annotation_mode,
         )
         normalized_mode = annotation_mode_for_pipeline(normalized_pipeline)
 
-        images_path: Path | None = None
         if images_dir and images_dir.strip():
             images_path = Path(images_dir.strip())
             if not images_path.is_dir():
@@ -221,7 +229,7 @@ class ProjectService:
             export_path = Path(export_dir.strip())
             export_path.mkdir(parents=True, exist_ok=True)
             export_resolved = str(export_path.resolve())
-        else:
+        elif export_resolved is None:
             export_resolved = str((project_dir / "exports").resolve())
             (project_dir / "exports").mkdir(parents=True, exist_ok=True)
 
@@ -244,8 +252,25 @@ class ProjectService:
             annotation_mode=normalized_mode,
             pipeline_mode=normalized_pipeline,
         )
+        self._adopt_existing_annotations(project_dir, Path(export_resolved))
 
         return {"type": "project_created", "project": self._public_view(project)}
+
+    @staticmethod
+    def _adopt_existing_annotations(project_dir: Path, export_dir: Path) -> None:
+        source = export_dir / "annotations.json"
+        dest = project_dir / "annotations.json"
+        if not source.is_file():
+            return
+        try:
+            if source.resolve() == dest.resolve():
+                return
+            payload = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(payload, dict) or not payload.get("annotations"):
+            return
+        dest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def update_project(
         self,
@@ -407,7 +432,7 @@ class ProjectService:
         db_path = index_db_path(project_dir)
         if db_path.is_file():
             probe = DatasetIndex(db_path)
-            probe.close()
+            probe.close(checkpoint=True)
 
         self._rmtree_retry(project_dir)
         return {"type": "project_deleted", "project_id": project_id}

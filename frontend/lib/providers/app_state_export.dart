@@ -5,18 +5,18 @@ extension AppStateExport on AppStateProvider {
   List<String> get exportFormats => List.unmodifiable(_exportFormats);
 
   bool get syncingExports => _syncingExports;
-  bool get hasExportedLabels => _hasExportedLabels && _annotationCount > 0;
+  bool get hasExportedLabels => _hasExportedLabels;
   List<String> get existingExportFormats =>
       List.unmodifiable(_existingExportFormats);
   bool get canExportLabels =>
-      _annotationCount > 0 &&
       _activeExportDir != null &&
-      hasSelectedExportFormats;
+      hasSelectedExportFormats &&
+      (_annotationCount > 0 || _hasExportedLabels);
 
   bool get hasSelectedExportFormats => _activeExportFormats().isNotEmpty;
 
   String get exportLabelsButtonLabel {
-    if (_annotationCount <= 0) {
+    if (_annotationCount <= 0 && !_hasExportedLabels) {
       return 'No labels to export';
     }
     if (!hasSelectedExportFormats) {
@@ -58,13 +58,16 @@ extension AppStateExport on AppStateProvider {
 
   Future<void> syncExportedLabels() async {
     final exportDir = _activeExportDir;
-    final formats = _activeExportFormats();
+    final selected = _activeExportFormats();
+    final formats = selected.isNotEmpty
+        ? selected
+        : List<String>.from(_existingExportFormats);
     final blocker = !_backendReady || _syncingExports
         ? 'Backend is not ready yet'
         : exportDir == null
             ? 'Set an export folder first'
-            : _annotationCount <= 0
-                ? 'No labels to export. Create annotations in the editor first.'
+        : _annotationCount <= 0 && !_hasExportedLabels
+            ? 'No labels to export. Create annotations in the editor first.'
                 : formats.isEmpty
                     ? 'Select at least one export format'
                     : null;

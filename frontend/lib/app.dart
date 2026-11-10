@@ -6,8 +6,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:autolabel/core/editor_theme.dart';
+import 'package:autolabel/core/terms_acceptance.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/screens/home_screen.dart';
+import 'package:autolabel/ui/screens/terms_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -22,11 +24,13 @@ class _AutolabelAppState extends State<AutolabelApp>
     with WidgetsBindingObserver {
   late final AppStateProvider _provider;
   bool _shutdownStarted = false;
+  bool _termsAccepted = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _termsAccepted = TermsAcceptance.isAccepted;
     _provider = AppStateProvider();
   }
 
@@ -66,7 +70,11 @@ class _AutolabelAppState extends State<AutolabelApp>
         theme: EditorTheme.materialTheme(),
         darkTheme: EditorTheme.materialTheme(),
         themeMode: ThemeMode.dark,
-        home: const HomeScreen(),
+        home: _termsAccepted
+            ? const HomeScreen()
+            : TermsScreen(
+                onAccepted: () => setState(() => _termsAccepted = true),
+              ),
       ),
     );
   }

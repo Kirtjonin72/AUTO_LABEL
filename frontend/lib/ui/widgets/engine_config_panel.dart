@@ -101,11 +101,6 @@ class EngineConfigPanel extends StatelessWidget {
       ]);
     }
 
-    children.addAll([
-      const SizedBox(height: 8),
-      ManageModelsLink(enabled: !running),
-    ]);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,

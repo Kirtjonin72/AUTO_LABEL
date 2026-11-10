@@ -22,7 +22,7 @@ class ControlsWorkspace extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Keyboard shortcuts and canvas controls for the Editor.',
+                'Shortcuts and mouse controls in the editor.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: EditorTheme.muted,
                     ),

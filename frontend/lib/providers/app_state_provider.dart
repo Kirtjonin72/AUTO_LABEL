@@ -147,9 +147,7 @@ class AppStateProvider extends ChangeNotifier {
   bool _imageDeleteInFlight = false;
 
   // --- Editor tools and categories ---
-  List<EditorCategory> _editorCategories = const [
-    EditorCategory(id: 1, name: 'object'),
-  ];
+  List<EditorCategory> _editorCategories = const [];
   int _activeCategoryIndex = 0;
   EditorAnnotationMode _editorAnnotationMode = EditorAnnotationMode.bbox;
   EditorInteractionTool _interactionTool = EditorInteractionTool.drawBox;
