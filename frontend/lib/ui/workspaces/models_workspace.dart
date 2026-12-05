@@ -11,16 +11,31 @@ class ModelsWorkspace extends StatefulWidget {
   State<ModelsWorkspace> createState() => _ModelsWorkspaceState();
 }
 
-class _ModelsWorkspaceState extends State<ModelsWorkspace> {
+class _ModelsWorkspaceState extends State<ModelsWorkspace>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
       context.read<AppStateProvider>().refreshModelStatus();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<AppStateProvider>().refreshModelStatus();
+    }
   }
 
   @override

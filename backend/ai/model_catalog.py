@@ -361,7 +361,7 @@ def _sam3_entry(spec_id: str) -> ModelCatalogEntry:
         id=spec.id,
         category="sam3",
         label="SAM 3.1",
-        description="Text-prompt segmentation (gated Hugging Face download)",
+        description="Text-prompt segmentation. Copy sam3.1_multiplex.pt into the checkpoints folder.",
         installed=installed,
         size_bytes=_checkpoint_size(checkpoint) if installed else None,
     )

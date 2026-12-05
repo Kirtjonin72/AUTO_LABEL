@@ -80,6 +80,10 @@ extension AppStateModels on AppStateProvider {
     for (final modelId in modelIds) {
       if (!isModelInstalled(modelId)) {
         final label = _modelInstallStatus[modelId]?.label ?? modelId;
+        if (modelId.startsWith('sam3')) {
+          return '$label is not installed. Open the Models tab, download it '
+              'from Hugging Face, and put sam3.1_multiplex.pt in the checkpoints folder.';
+        }
         return '$label is not installed. $_modelsTabHint';
       }
     }

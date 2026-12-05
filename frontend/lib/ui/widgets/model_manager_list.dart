@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/model_install_status.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/manage_models_link.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
+const _sam3WeightsUrl = 'https://huggingface.co/facebook/sam3.1';
+const _sam3CheckpointName = 'sam3.1_multiplex.pt';
 
 class ModelManagerList extends StatefulWidget {
   const ModelManagerList({
@@ -36,6 +41,47 @@ class _ModelManagerListState extends State<ModelManagerList> {
       grouped.putIfAbsent(entry.category, () => []).add(entry);
     }
     return grouped;
+  }
+
+  Future<void> _openExternal(String target, {required bool folder}) async {
+    try {
+      if (Platform.isWindows) {
+        if (folder) {
+          await Process.start('explorer', [target]);
+        } else {
+          await Process.start('cmd', ['/c', 'start', '', target]);
+        }
+        return;
+      }
+      if (Platform.isMacOS) {
+        await Process.start('open', [target]);
+        return;
+      }
+      await Process.start('xdg-open', [target]);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _errorMessage = 'Could not open $target: $error');
+    }
+  }
+
+  Future<void> _openSam3Page() {
+    return _openExternal(_sam3WeightsUrl, folder: false);
+  }
+
+  Future<void> _openCheckpointsFolder() async {
+    final folder = context.read<AppStateProvider>().modelsCheckpointsDir;
+    if (folder == null || folder.isEmpty) {
+      setState(() => _errorMessage = 'Checkpoints folder is not available yet.');
+      return;
+    }
+    await Directory(folder).create(recursive: true);
+    await _openExternal(folder, folder: true);
+    if (!mounted) {
+      return;
+    }
+    await context.read<AppStateProvider>().refreshModelStatus();
   }
 
   Future<void> _install(String modelId) async {
@@ -139,6 +185,8 @@ class _ModelManagerListState extends State<ModelManagerList> {
                 entries: grouped[category]!,
                 enabled: widget.enabled,
                 onInstall: _install,
+                onOpenSam3Page: _openSam3Page,
+                onOpenCheckpointsFolder: _openCheckpointsFolder,
                 onUninstall: _uninstall,
               ),
       ],
@@ -147,8 +195,7 @@ class _ModelManagerListState extends State<ModelManagerList> {
 
   String? _categoryNote(String category) {
     if (category == 'sam3') {
-      // Gated repo: users must request access on Hugging Face and set HF_TOKEN.
-      return 'Needs Hugging Face access before it can download.';
+      return 'Sign in on Hugging Face and copy $_sam3CheckpointName into the checkpoints folder.';
     }
     return null;
   }
@@ -189,6 +236,8 @@ class _CategorySection extends StatelessWidget {
     required this.entries,
     required this.enabled,
     required this.onInstall,
+    required this.onOpenSam3Page,
+    required this.onOpenCheckpointsFolder,
     required this.onUninstall,
   });
 
@@ -197,6 +246,8 @@ class _CategorySection extends StatelessWidget {
   final List<ModelInstallStatus> entries;
   final bool enabled;
   final Future<void> Function(String modelId) onInstall;
+  final Future<void> Function() onOpenSam3Page;
+  final Future<void> Function() onOpenCheckpointsFolder;
   final Future<void> Function(ModelInstallStatus entry) onUninstall;
 
   @override
@@ -250,6 +301,8 @@ class _CategorySection extends StatelessWidget {
                 entry: entry,
                 enabled: enabled,
                 onInstall: () => onInstall(entry.id),
+                onOpenSam3Page: onOpenSam3Page,
+                onOpenCheckpointsFolder: onOpenCheckpointsFolder,
                 onUninstall: () => onUninstall(entry),
               ),
             ),
@@ -267,13 +320,19 @@ class _ModelRow extends StatelessWidget {
     required this.entry,
     required this.enabled,
     required this.onInstall,
+    required this.onOpenSam3Page,
+    required this.onOpenCheckpointsFolder,
     required this.onUninstall,
   });
 
   final ModelInstallStatus entry;
   final bool enabled;
   final VoidCallback onInstall;
+  final VoidCallback onOpenSam3Page;
+  final VoidCallback onOpenCheckpointsFolder;
   final VoidCallback onUninstall;
+
+  bool get _manualSam3 => entry.category == 'sam3';
 
   @override
   Widget build(BuildContext context) {
@@ -315,6 +374,23 @@ class _ModelRow extends StatelessWidget {
                 size: 20,
                 color: enabled ? EditorTheme.muted : EditorTheme.border,
               ),
+            ),
+          ] else if (_manualSam3) ...[
+            TextButton(
+              onPressed: enabled ? onOpenSam3Page : null,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Hugging Face'),
+            ),
+            TextButton(
+              onPressed: enabled ? onOpenCheckpointsFolder : null,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Open folder'),
             ),
           ] else
             TextButton(
