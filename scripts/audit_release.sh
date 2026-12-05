@@ -37,7 +37,7 @@ while IFS= read -r -d '' file; do
   case "$file" in
     */autolabel_backend/_internal/*) continue ;;
   esac
-  if grep -qE '@gmail\.com|@hotmail\.com|HF_TOKEN=|OPENVERSE_CLIENT_SECRET=|C:\\Users\\Miguel|migueldexixon' "$file" 2>/dev/null; then
+  if grep -qE '@gmail\.com|@hotmail\.com|HF_TOKEN=|OPENVERSE_CLIENT_SECRET=|C:\\Users\\Miguel|exampleuser@example\.com' "$file" 2>/dev/null; then
     add_issue "Secret pattern found in $file"
   fi
 done < <(find "$STAGING" -type f \( -name '*.txt' -o -name '*.md' -o -name '*.json' -o -name '*.xml' -o -name '*.html' \) -print0)

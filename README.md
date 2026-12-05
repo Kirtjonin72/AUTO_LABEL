@@ -2,10 +2,22 @@
 
 Local desktop app to **download images**, **label them with AI** (Florence-2, SAM 2.1 / SAM 3.1, CLIP), and **export datasets** in training formats (YOLO, VOC, masks, RLE, panoptic).
 
+<p align="center">
+  <a href="instructions.md">Docs</a>
+  ·
+  <a href="https://github.com/Kirtjonin72/AUTO_LABEL/releases">Download</a>
+  ·
+  <a href="https://github.com/Kirtjonin72/AUTO_LABEL/issues">Issues</a>
+</p>
+
 - **Frontend:** Flutter (Windows / Linux / macOS) — UI, editor, project management
 - **Backend:** Python (FastAPI + WebSockets at `127.0.0.1:8765`) — models, pipelines, download agent, COCO persistence
 
 Product docs, `.env` configuration, and detailed WebSocket API: [`instructions.md`](instructions.md).
+
+## Download (Windows)
+
+Get `AUTOLABEL-Setup.exe` from [Releases](https://github.com/Kirtjonin72/AUTO_LABEL/releases). The installer is a thin client (~50 MB); Florence, SAM, and the Python runtime are installed or downloaded on first use. See [`installer/CLIENT_README.txt`](installer/CLIENT_README.txt) for install notes.
 
 ---
 

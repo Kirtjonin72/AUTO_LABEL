@@ -20,8 +20,8 @@ First launch
 2. With a compatible NVIDIA GPU: downloads CUDA acceleration components (~3.5 GB).
 3. Without a compatible GPU: downloads a lighter CPU engine (~1 GB).
 4. Components are stored in %LOCALAPPDATA%\AUTOLABEL\runtime\ and persist across app updates.
-5. AI model weights are NOT included. They download when you select a model in Create or the Editor.
-6. Enter your own contact email in Create → Web (required for Wikimedia downloads).
+5. AI model weights are NOT included. Install them from the Models page.
+6. Web download searches Bing. No account is required.
 
 Data location
 -------------
@@ -47,4 +47,4 @@ Third-party model licenses are included under the licenses/ folder and in the ap
 
 Support
 -------
-Contact your AUTOLABEL provider for beta feedback and issues.
+Questions and bug reports: https://github.com/Kirtjonin72/AUTO_LABEL/issues

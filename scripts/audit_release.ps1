@@ -87,7 +87,7 @@ $secretPatterns = @(
     'HF_TOKEN=',
     'OPENVERSE_CLIENT_SECRET=',
     'C:\\Users\\Miguel',
-    'migueldexixon'
+    'exampleuser@example.com'
 )
 
 $textExtensions = @('.txt', '.md', '.json', '.env', '.dart', '.py', '.yaml', '.yml', '.xml', '.html', '.js', '.ts', '.log', '.cfg', '.ini')
