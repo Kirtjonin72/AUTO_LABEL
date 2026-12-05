@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="frontend/assets/icons/logo.png" alt="AUTOLABEL" width="160">
+</p>
+
 # AUTOLABEL
 
 Local desktop app to **download images**, **label them with AI** (Florence-2, SAM 2.1 / SAM 3.1, CLIP), and **export datasets** in training formats (YOLO, VOC, masks, RLE, panoptic).
