@@ -23,9 +23,9 @@
                                  "min_driver_version":  0,
                                  "filename":  "autolabel-runtime-cpu-0.1.0.zip",
                                  "url":  "https://github.com/Kirtjonin72/AUTO_LABEL/releases/download/v0.1.0/autolabel-runtime-cpu-0.1.0.zip",
-                                 "sha256":  "5f3e6e5311d84cbcc28534560adf3e1ed14c8fc222b66933c607c83db939e52a",
-                                 "executable_sha256":  "74f74702d97fb3542e050aa23bc62b16678bb28e7f4060cf04086b7de9ef109e",
-                                 "size_bytes":  292925879
+                                 "sha256":  "03da1f590ffd6be7c7cda464cff95cdb6c346e5def895df1b98b0008aa5031e6",
+                                 "executable_sha256":  "051c653bb16d04f9e8c2d447db32992c3fe4afd42434a604dbc52572aa0423f6",
+                                 "size_bytes":  297430997
                              }
                  }
 }
