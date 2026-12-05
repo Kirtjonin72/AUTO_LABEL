@@ -53,5 +53,10 @@ class FlorenceModelHandle:
 
 def create_florence_handle(model_id: str, device: str, dtype: str) -> FlorenceModelHandle:
     spec = FLORENCE_MODELS[model_id]
-    torch_dtype = torch.float16 if dtype == "float16" else torch.float32
+    # CPU float16 falls back to slow kernels. Florence-2 base was about 12x
+    # slower in float16 than float32 on the same CPU image pass.
+    if device == "cpu":
+        torch_dtype = torch.float32
+    else:
+        torch_dtype = torch.float16 if dtype == "float16" else torch.float32
     return FlorenceModelHandle(spec, device, torch_dtype)

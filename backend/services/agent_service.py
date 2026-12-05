@@ -458,7 +458,10 @@ class GlobalMiningAgent:
                 await release_task
                 clip_scorer = None
 
-            if not self._factory.config.segmentation_model:
+            detection_only = request.pipeline_mode == "detection"
+            sam_model = self._factory.config.segmentation_model
+
+            if not detection_only and not sam_model:
                 yield {
                     "type": "error",
                     "message": (
@@ -468,45 +471,43 @@ class GlobalMiningAgent:
                 }
                 return
 
-            sam_model = self._factory.config.segmentation_model
-            sam_task = asyncio.create_task(
-                run_in_ai_thread(preload_segmentation_model, self._factory)
-            )
-            load_seconds = 0
-            while not sam_task.done():
-                await asyncio.sleep(2)
-                load_seconds += 2
-                yield {
-                    "type": "agent_progress",
-                    "status": "loading_models",
-                    "current": 0,
-                    "target": verified_count,
-                    "phase": "labeling",
-                    "detail": f"Loading {sam_model} ({load_seconds}s)...",
-                }
-            try:
-                await sam_task
-            except Exception as exc:
-                logger.exception("Segmentation model warmup failed")
-                hint = ""
-                if isinstance(exc, OSError) and getattr(exc, "errno", None) == 22:
-                    hint = (
-                        " GPU memory may be exhausted after downloading images. "
-                        "Restart the backend, try SAM 2.1 Small instead of SAM 3.1, "
-                        "or reduce the image count."
-                    )
-                yield {
-                    "type": "error",
-                    "message": f"Failed to load segmentation model: {exc}.{hint}",
-                }
-                return
+            if not detection_only:
+                sam_task = asyncio.create_task(
+                    run_in_ai_thread(preload_segmentation_model, self._factory)
+                )
+                load_seconds = 0
+                while not sam_task.done():
+                    await asyncio.sleep(2)
+                    load_seconds += 2
+                    yield {
+                        "type": "agent_progress",
+                        "status": "loading_models",
+                        "current": 0,
+                        "target": verified_count,
+                        "phase": "labeling",
+                        "detail": f"Loading {sam_model} ({load_seconds}s)...",
+                    }
+                try:
+                    await sam_task
+                except Exception as exc:
+                    logger.exception("Segmentation model warmup failed")
+                    hint = ""
+                    if isinstance(exc, OSError) and getattr(exc, "errno", None) == 22:
+                        hint = (
+                            " GPU memory may be exhausted after downloading images. "
+                            "Restart the backend, try SAM 2.1 Small instead of SAM 3.1, "
+                            "or reduce the image count."
+                        )
+                    yield {
+                        "type": "error",
+                        "message": f"Failed to load segmentation model: {exc}.{hint}",
+                    }
+                    return
 
-            needs_florence = request.pipeline_mode in {
-                "instance",
-                "detection",
-                "semantic",
-                "panoptic",
-            } and not is_sam3_model(sam_model)
+            needs_florence = detection_only or (
+                request.pipeline_mode in {"instance", "semantic", "panoptic"}
+                and not is_sam3_model(sam_model or "")
+            )
             if needs_florence:
                 florence_task = asyncio.create_task(
                     run_in_ai_thread(

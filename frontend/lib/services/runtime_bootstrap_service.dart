@@ -259,7 +259,7 @@ class RuntimeBootstrapService {
     RuntimeProgressCallback? onProgress,
   }) async {
     final local = _findLocalZip(package);
-    if (local != null) {
+    if (local != null && await _matchesSha256(local, package.sha256)) {
       onProgress?.call(
         message: _setupMessage,
         progress: 0.1,
@@ -478,6 +478,14 @@ class RuntimeBootstrapService {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<bool> _matchesSha256(String path, String expectedSha256) async {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedSha256)) {
+      return false;
+    }
+    final digest = (await sha256.bind(File(path).openRead()).first).toString();
+    return digest == expectedSha256;
   }
 
   Future<void> _verifySha256(String zipPath, String expectedSha256) async {

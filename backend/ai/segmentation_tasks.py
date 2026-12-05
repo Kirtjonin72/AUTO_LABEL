@@ -315,9 +315,12 @@ def preload_segmentation_model(factory: AIEngineFactory) -> None:
 
 
 def preload_florence_if_needed(factory: AIEngineFactory, pipeline_mode: str) -> None:
+    if pipeline_mode == "detection":
+        factory.get_florence()
+        return
     if is_sam3_model(factory.config.segmentation_model or ""):
         return
-    if pipeline_mode in {"instance", "detection", "semantic", "panoptic"}:
+    if pipeline_mode in {"instance", "semantic", "panoptic"}:
         factory.get_florence()
 
 
