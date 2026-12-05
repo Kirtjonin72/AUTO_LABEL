@@ -14,6 +14,10 @@ Local desktop app to **download images**, **label them with AI** (Florence-2, SA
   <a href="https://github.com/Kirtjonin72/AUTO_LABEL/issues">Issues</a>
 </p>
 
+<p align="center">
+  <img src="docs/editor.jpg" alt="Editor with a segmentation mask on a race car" width="900">
+</p>
+
 - **Frontend:** Flutter (Windows / Linux / macOS) — UI, editor, project management
 - **Backend:** Python (FastAPI + WebSockets at `127.0.0.1:8765`) — models, pipelines, download agent, COCO persistence
 
