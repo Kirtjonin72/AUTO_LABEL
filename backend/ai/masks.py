@@ -6,6 +6,10 @@ import cv2
 import numpy as np
 
 MIN_CONTOUR_AREA = 30.0
+# Drop chrome, reflections and holes that are tiny next to the object or the photo.
+MIN_AREA_IMAGE_FRACTION = 0.0015
+MIN_AREA_OF_LARGEST = 0.08
+SIMPLIFY_EPSILON_RATIO = 0.002
 
 
 @dataclass(frozen=True)
@@ -15,6 +19,15 @@ class PolygonAnnotation:
     area: float
 
 
+def _simplify_contour(contour: np.ndarray) -> np.ndarray:
+    perimeter = float(cv2.arcLength(contour, True))
+    epsilon = max(1.0, SIMPLIFY_EPSILON_RATIO * perimeter)
+    simplified = cv2.approxPolyDP(contour, epsilon, True)
+    if simplified is None or len(simplified) < 3:
+        return contour
+    return simplified
+
+
 def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> list[PolygonAnnotation]:
     arr = np.squeeze(np.asarray(mask))
     if arr.ndim != 2:
@@ -22,6 +35,9 @@ def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> li
     binary = np.ascontiguousarray((arr > 0).astype(np.uint8))
     if not binary.any():
         return []
+
+    image_area = float(arr.shape[0] * arr.shape[1])
+    area_floor = max(float(min_area), MIN_AREA_IMAGE_FRACTION * image_area)
 
     offset_x = 0
     offset_y = 0
@@ -44,22 +60,30 @@ def mask_to_polygons(mask: np.ndarray, min_area: float = MIN_CONTOUR_AREA) -> li
         return []
 
     hierarchy = hierarchy[0]
-    polygons: list[PolygonAnnotation] = []
+    externals: list[tuple[np.ndarray, float]] = []
     for index, contour in enumerate(contours):
-        area = abs(float(cv2.contourArea(contour)))
-        if area < min_area:
-            continue
-
-        points = contour.reshape(-1, 2)
-        # Holes use opposite winding so raster + even-odd render subtract them.
+        # A hole is not its own object. SAM slivers inside a car were exported as extra cars.
         if hierarchy[index][3] >= 0:
-            points = points[::-1]
+            continue
+        area = abs(float(cv2.contourArea(contour)))
+        if area < area_floor:
+            continue
+        externals.append((contour, area))
+    if not externals:
+        return []
 
+    largest = max(area for _, area in externals)
+    polygons: list[PolygonAnnotation] = []
+    for contour, area in externals:
+        if area < largest * MIN_AREA_OF_LARGEST:
+            continue
+        contour = _simplify_contour(contour)
+        points = contour.reshape(-1, 2)
         flat = points.astype(float).flatten().tolist()
         if offset_x or offset_y:
-            for index in range(0, len(flat), 2):
-                flat[index] += offset_x
-                flat[index + 1] += offset_y
+            for coord_index in range(0, len(flat), 2):
+                flat[coord_index] += offset_x
+                flat[coord_index + 1] += offset_y
         x, y, w, h = cv2.boundingRect(contour)
         x += offset_x
         y += offset_y

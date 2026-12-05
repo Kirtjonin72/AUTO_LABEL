@@ -95,6 +95,7 @@ class AppConstants {
 
   static const exportFormatShortLabels = {
     'yolo': 'YOLO TXT',
+    'yolo_box': 'YOLO boxes',
     'voc': 'XML',
     'semantic_png': 'Semantic PNG',
     'rle': 'RLE JSON',
@@ -103,7 +104,9 @@ class AppConstants {
 
   static const exportFormatDescriptions = {
     'yolo':
-        'One .txt per image. Each line is one object: the class id, then a box or polygon, with values from 0 to 1.',
+        'One .txt per image. Each line is a class id and a polygon, with values from 0 to 1. Detection mode writes a box instead, because it has no mask.',
+    'yolo_box':
+        'One .txt per image for a detector. Each line is class cx cy width height, all from 0 to 1. Tiny fragments are left out.',
     'voc':
         'One XML file per image. Each object is a box in pixels: the class name, then left, top, right, and bottom.',
     'semantic_png':
@@ -123,7 +126,7 @@ class AppConstants {
   static const exportFormatsByPipelineMode = {
     'detection': ['yolo', 'voc'],
     'semantic': ['semantic_png', 'rle'],
-    'instance': ['yolo', 'rle'],
+    'instance': ['yolo', 'yolo_box', 'rle'],
     'panoptic': ['panoptic_coco'],
   };
 

@@ -3,7 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
+
+from backend.ai.masks import SIMPLIFY_EPSILON_RATIO
 from backend.export.coco_helpers import iter_labeled_images
+
+# Same floor as mask extraction: a speck is not a labeled object.
+_MIN_OBJECT_AREA_FRACTION = 0.0015
 
 
 def _bbox_from_segmentation(seg: list[Any]) -> tuple[float, float, float, float] | None:
@@ -39,6 +46,33 @@ def _coco_bbox_to_yolo_line(bbox: list[float], img_w: int, img_h: int, class_idx
     return f"{class_idx} {x_c:.6f} {y_c:.6f} {nw:.6f} {nh:.6f}"
 
 
+def _annotation_area_fraction(
+    ann: dict[str, Any],
+    img_w: int,
+    img_h: int,
+) -> float:
+    area = ann.get("area")
+    if area is None:
+        bbox = ann.get("bbox") or []
+        if len(bbox) >= 4:
+            area = float(bbox[2]) * float(bbox[3])
+    if not area:
+        return 1.0
+    return float(area) / float(max(img_w * img_h, 1))
+
+
+def _simplify_flat_polygon(flat: list[float]) -> list[float]:
+    if len(flat) < 8:
+        return flat
+    points = np.asarray(flat, dtype=np.float32).reshape(-1, 1, 2)
+    perimeter = float(cv2.arcLength(points, True))
+    epsilon = max(1.0, SIMPLIFY_EPSILON_RATIO * perimeter)
+    simplified = cv2.approxPolyDP(points, epsilon, True)
+    if simplified is None or len(simplified) < 3:
+        return flat
+    return simplified.reshape(-1).astype(float).tolist()
+
+
 def _segmentation_to_yolo_line(
     seg: list[Any],
     img_w: int,
@@ -53,6 +87,7 @@ def _segmentation_to_yolo_line(
         if not poly:
             continue
         flat.extend(float(v) for v in poly)
+    flat = _simplify_flat_polygon(flat)
     if len(flat) < 6:
         return None
     parts = [str(class_idx)]
@@ -67,6 +102,8 @@ def _segmentation_to_yolo_line(
 def export_coco_to_yolo_labels(
     coco: dict[str, Any],
     labels_dir: Path,
+    *,
+    boxes_only: bool = False,
 ) -> tuple[int, int, list[str]]:
     for key in ("images", "annotations", "categories"):
         if key not in coco:
@@ -103,7 +140,9 @@ def export_coco_to_yolo_labels(
             cid = int(ann["category_id"])
             if cid not in id_to_idx:
                 continue
-            seg = ann.get("segmentation")
+            if _annotation_area_fraction(ann, img_w, img_h) < _MIN_OBJECT_AREA_FRACTION:
+                continue
+            seg = None if boxes_only else ann.get("segmentation")
             seg_line = _segmentation_to_yolo_line(seg, img_w, img_h, id_to_idx[cid]) if seg else None
             if seg_line:
                 rows.append(seg_line)

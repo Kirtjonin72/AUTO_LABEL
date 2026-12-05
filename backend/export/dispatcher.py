@@ -10,8 +10,10 @@ from backend.export.registry import (
     SEMANTIC_PNG,
     VOC,
     YOLO,
+    YOLO_BOX,
     normalize_export_formats,
     xml_export_dir,
+    yolo_box_export_dir,
     yolo_export_dir,
 )
 from backend.export.rle import export_coco_to_rle_json
@@ -40,6 +42,20 @@ def export_dataset(
         files, lines, class_names = export_coco_to_yolo_labels(coco, yolo_dir)
         summary[YOLO] = {
             "dir": str(yolo_dir),
+            "files_written": files,
+            "annotation_lines": lines,
+            "class_names": class_names,
+        }
+
+    if YOLO_BOX in formats:
+        box_dir = yolo_box_export_dir(root)
+        files, lines, class_names = export_coco_to_yolo_labels(
+            coco,
+            box_dir,
+            boxes_only=True,
+        )
+        summary[YOLO_BOX] = {
+            "dir": str(box_dir),
             "files_written": files,
             "annotation_lines": lines,
             "class_names": class_names,
