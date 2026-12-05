@@ -18,6 +18,7 @@ class BackendProcessManager {
   String? _projectRoot;
   IOSink? _logSink;
   bool _managedBackend = false;
+  final StringBuffer _outputTail = StringBuffer();
 
   Future<bool> isHealthy() async {
     final client = _healthClient();
@@ -94,6 +95,13 @@ class BackendProcessManager {
     env['AUTOLABEL_INSTALL_ROOT'] = _projectRoot!;
     env['AUTOLABEL_BACKEND_TOKEN'] = _backendToken;
     env['PYTHONPATH'] = _projectRoot!;
+    if (bundledBackend != null && _isCpuRuntime(bundledBackend)) {
+      // CPU package must not probe a missing NVIDIA driver. That probe can
+      // sit until this wait gives up with a timeout.
+      env['CUDA_VISIBLE_DEVICES'] = '';
+      env['KMP_DUPLICATE_LIB_OK'] = 'TRUE';
+    }
+    _outputTail.clear();
 
     if (release && bundledBackend != null) {
       _process = await Process.start(
@@ -113,12 +121,8 @@ class BackendProcessManager {
       );
     }
 
-    _process!.stdout.listen((data) {
-      _logSink?.write(String.fromCharCodes(data));
-    });
-    _process!.stderr.listen((data) {
-      _logSink?.write(String.fromCharCodes(data));
-    });
+    _process!.stdout.listen(_captureOutput);
+    _process!.stderr.listen(_captureOutput);
     unawaited(
       _process!.exitCode.then((code) {
         _logSink?.writeln('\n--- AUTOLABEL backend exit code: $code ---');
@@ -250,15 +254,13 @@ class BackendProcessManager {
 
     while (DateTime.now().isBefore(deadline)) {
       if (process != null) {
-        try {
-          final exitCode = await process.exitCode.timeout(Duration.zero);
+        final exitCode = await _exitCodeIfExited(process);
+        if (exitCode != null) {
           client.close(force: true);
           throw StateError(
             'Backend exited before it was ready (code $exitCode). '
-            'Check ${_backendLogHint()} for details.',
+            '${_recentOutput()} Check ${_backendLogHint()} for details.',
           );
-        } on TimeoutException {
-          // Backend process is still starting.
         }
       }
 
@@ -277,10 +279,46 @@ class BackendProcessManager {
     }
 
     client.close(force: true);
+    await stop();
     throw TimeoutException(
       'AUTOLABEL did not start in time. '
-      'Check ${_backendLogHint()} for details.',
+      '${_recentOutput()} Check ${_backendLogHint()} for details.',
     );
+  }
+
+  Future<int?> _exitCodeIfExited(Process process) {
+    return process.exitCode.timeout(
+      const Duration(milliseconds: 200),
+      onTimeout: () => -1,
+    ).then((code) => code == -1 ? null : code);
+  }
+
+  void _captureOutput(List<int> data) {
+    final text = String.fromCharCodes(data);
+    _logSink?.write(text);
+    _outputTail.write(text);
+    if (_outputTail.length > 4000) {
+      final extra = _outputTail.length - 2000;
+      final trimmed = _outputTail.toString().substring(extra);
+      _outputTail
+        ..clear()
+        ..write(trimmed);
+    }
+  }
+
+  String _recentOutput() {
+    final text = _outputTail.toString().trim();
+    if (text.isEmpty) {
+      return '';
+    }
+    final lines = text.split(RegExp(r'\r?\n'));
+    final tail = lines.length <= 8 ? lines : lines.sublist(lines.length - 8);
+    return '${tail.join('\n')}\n';
+  }
+
+  static bool _isCpuRuntime(String executablePath) {
+    final parts = p.split(p.normalize(executablePath));
+    return parts.contains('cpu');
   }
 
   String _backendLogHint() {
@@ -294,7 +332,6 @@ class BackendProcessManager {
     final client = HttpClient();
     client.findProxy = (_) => 'DIRECT';
     client.connectionTimeout = const Duration(seconds: 5);
-    client.idleTimeout = const Duration(seconds: 5);
     return client;
   }
 
@@ -306,8 +343,9 @@ class BackendProcessManager {
     final request = await client.getUrl(healthUri);
     request.headers.set(_tokenHeader, _backendToken);
     final response = await request.close();
+    final status = response.statusCode;
     final body = await utf8.decoder.bind(response).join();
-    return response.statusCode == HttpStatus.ok &&
+    return status == HttpStatus.ok &&
         LocalBackendAuth.verifiesHealthResponse(
           body: body,
           token: _backendToken,

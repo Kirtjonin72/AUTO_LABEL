@@ -57,7 +57,7 @@ class LocalBackendAuth {
   }) {
     try {
       final decoded = jsonDecode(body);
-      if (decoded is! Map<String, dynamic> ||
+      if (decoded is! Map ||
           decoded['status'] != 'ok' ||
           decoded['challenge'] != challenge ||
           decoded['proof'] is! String) {
