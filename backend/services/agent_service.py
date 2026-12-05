@@ -23,7 +23,6 @@ from backend.utils.image_io import next_numbered_image_index
 from backend.retrieval.clip_scorer import ClipScorer
 from backend.retrieval.pipeline import SOURCE_LABEL, PipelineProgress, WebImagePipeline
 from backend.services.annotation_service import AnnotationService
-from backend.services.image_paths import resolve_images_dir
 from backend.services.pipeline_service import PipelineService
 from backend.services.types import PipelineMode
 from backend.utils.ai_executor import run_in_ai_thread
@@ -154,11 +153,8 @@ def _resolve_workspace_paths(
         from backend.services.project_service import ProjectService
 
         paths = ProjectService().dataset_paths(request.project_id)
-        images_dir = paths.images_dir
-        if images_dir is None:
-            images_dir = Path(request.output_dir) / "images"
-        else:
-            images_dir = resolve_images_dir(images_dir)
+        chosen = Path(request.output_dir)
+        images_dir = chosen if chosen.name.lower() == "images" else chosen / "images"
         images_dir.mkdir(parents=True, exist_ok=True)
         return paths.export_dir, images_dir, paths.annotations_path.parent / "sources", request.project_id
 
@@ -404,7 +400,7 @@ class GlobalMiningAgent:
 
                 projects = ProjectService()
                 paths = projects.dataset_paths(project_id)
-                if paths.images_dir is None:
+                if paths.images_dir is None or paths.images_dir.resolve() != images_dir.resolve():
                     await asyncio.to_thread(
                         projects.update_project,
                         project_id,

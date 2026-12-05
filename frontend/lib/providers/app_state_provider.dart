@@ -21,6 +21,7 @@ import 'dart:ui';
 
 import 'package:autolabel/core/category_colors.dart';
 import 'package:autolabel/core/constants.dart';
+import 'package:autolabel/core/project_paths.dart';
 import 'package:autolabel/core/prompt_text.dart';
 import 'package:autolabel/models/agent_progress.dart';
 import 'package:autolabel/models/app_workspace.dart';
@@ -101,7 +102,7 @@ class AppStateProvider extends ChangeNotifier {
   int _totalImages = 10;
   bool _labelFolderAllImages = true;
   int _labelFolderMaxImages = 50;
-  String? _outputDir;
+  String? _outputDir = ProjectPaths.defaultDatasetDirectory();
   bool _labelImagesEnabled = false;
   DatasetImageSource _datasetImageSource = DatasetImageSource.web;
   String? _inputFolder;

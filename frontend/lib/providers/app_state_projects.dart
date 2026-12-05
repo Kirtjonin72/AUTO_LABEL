@@ -129,7 +129,10 @@ extension AppStateProjects on AppStateProvider {
     return true;
   }
 
-  Future<bool> deleteProject(String projectId) async {
+  Future<bool> deleteProject(
+    String projectId, {
+    bool deleteImages = false,
+  }) async {
     if (!_backendReady) {
       return false;
     }
@@ -140,12 +143,20 @@ extension AppStateProjects on AppStateProvider {
       _notify();
     }
     try {
-      final response = await _webSocketService.deleteProject(projectId);
+      final response = await _webSocketService.deleteProject(
+        projectId,
+        deleteImages: deleteImages,
+      );
       if (response['type'] == 'error') {
         _setStatus(response['message'] as String? ?? 'Could not delete project');
         return false;
       }
       _projects.removeWhere((project) => project.id == projectId);
+      if (deleteImages && response['images_deleted'] != true) {
+        _setStatus(
+          'Project deleted. The images were kept because another project uses that folder.',
+        );
+      }
       _notify();
       await refreshProjects();
       return true;

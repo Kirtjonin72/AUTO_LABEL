@@ -1,3 +1,4 @@
+import 'package:autolabel/models/autolabel_project.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
 import 'package:autolabel/ui/widgets/create_project_dialog.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,81 @@ class ProjectsWorkspace extends StatelessWidget {
     );
     if (created == true && context.mounted) {
       await context.read<AppStateProvider>().refreshProjects();
+    }
+  }
+
+  Future<void> _confirmDeleteProject(
+    BuildContext context,
+    AutolabelProject project,
+  ) async {
+    final hasImages =
+        project.hasImagesDir && project.imagesDir.isNotEmpty;
+    final deleteImages = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete project?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                hasImages
+                    ? '“${project.name}” and its annotations will be removed. '
+                        'The images in ${project.imagesDir} can stay on disk.'
+                    : '“${project.name}” and its annotations will be removed.',
+              ),
+              const SizedBox(height: 20),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Delete project'),
+              ),
+              if (hasImages) ...[
+                const SizedBox(height: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                        Theme.of(dialogContext).colorScheme.error,
+                    foregroundColor:
+                        Theme.of(dialogContext).colorScheme.onError,
+                  ),
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Delete project and images'),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (deleteImages == null || !context.mounted) {
+      return;
+    }
+    final provider = context.read<AppStateProvider>();
+    final deleted = await provider.deleteProject(
+      project.id,
+      deleteImages: deleteImages,
+    );
+    if (!context.mounted) {
+      return;
+    }
+    if (!deleted ||
+        (deleteImages &&
+            (provider.statusMessage?.contains('kept') ?? false))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            provider.statusMessage ?? 'Could not delete project',
+          ),
+        ),
+      );
     }
   }
 
@@ -76,50 +152,7 @@ class ProjectsWorkspace extends StatelessWidget {
                               );
                             }
                           },
-                          onDelete: () async {
-                            final confirmed = await showDialog<bool>(
-                              context: context,
-                              builder: (dialogContext) => AlertDialog(
-                                title: const Text('Delete project?'),
-                                content: Text(
-                                  project.hasImagesDir &&
-                                          project.imagesDir.isNotEmpty
-                                      ? 'This permanently deletes "${project.name}", '
-                                          'its annotations, and the images in '
-                                          '${project.imagesDir}.'
-                                      : 'This permanently deletes "${project.name}" '
-                                          'and its annotations.',
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dialogContext, false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dialogContext, true),
-                                    child: const Text('Delete'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirmed == true && context.mounted) {
-                              final provider = context.read<AppStateProvider>();
-                              final deleted =
-                                  await provider.deleteProject(project.id);
-                              if (!deleted && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      provider.statusMessage ??
-                                          'Could not delete project',
-                                    ),
-                                  ),
-                                );
-                              }
-                            }
-                          },
+                          onDelete: () => _confirmDeleteProject(context, project),
                         );
                       },
                     ),

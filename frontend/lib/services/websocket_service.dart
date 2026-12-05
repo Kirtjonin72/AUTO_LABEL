@@ -353,10 +353,16 @@ class BackendWebSocketService {
     );
   }
 
-  Future<Map<String, dynamic>> deleteProject(String projectId) {
+  Future<Map<String, dynamic>> deleteProject(
+    String projectId, {
+    bool deleteImages = false,
+  }) {
     return request(
       'delete_project',
-      {'project_id': projectId},
+      {
+        'project_id': projectId,
+        if (deleteImages) 'delete_images': true,
+      },
       acceptTypes: ['project_deleted'],
     );
   }

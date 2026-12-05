@@ -410,7 +410,12 @@ class ProjectService:
             return None
         return resolved
 
-    def delete_project(self, project_id: str) -> dict[str, Any]:
+    def delete_project(
+        self,
+        project_id: str,
+        *,
+        delete_images: bool = False,
+    ) -> dict[str, Any]:
         project_dir = self._project_dir(project_id)
         if not project_dir.is_dir():
             raise FileNotFoundError(f"Project not found: {project_id}")
@@ -425,9 +430,12 @@ class ProjectService:
             if isinstance(loaded, dict):
                 project = loaded
 
-        external_images = self._external_images_dir(project, project_dir)
-        if external_images is not None:
-            self._rmtree_retry(external_images)
+        images_deleted = False
+        if delete_images:
+            external_images = self._external_images_dir(project, project_dir)
+            if external_images is not None:
+                self._rmtree_retry(external_images)
+                images_deleted = True
 
         db_path = index_db_path(project_dir)
         if db_path.is_file():
@@ -435,7 +443,11 @@ class ProjectService:
             probe.close(checkpoint=True)
 
         self._rmtree_retry(project_dir)
-        return {"type": "project_deleted", "project_id": project_id}
+        return {
+            "type": "project_deleted",
+            "project_id": project_id,
+            "images_deleted": images_deleted,
+        }
 
     @staticmethod
     def _rmtree_retry(path: Path) -> None:

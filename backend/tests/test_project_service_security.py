@@ -65,10 +65,37 @@ def test_delete_project_removes_images_outside_the_project(
     monkeypatch.setattr(project_service_module, "PROJECTS_DIR", projects_dir)
     service = ProjectService()
 
-    service.delete_project("0123456789ab")
+    result = service.delete_project("0123456789ab", delete_images=True)
 
+    assert result["images_deleted"] is True
     assert not project_dir.exists()
     assert not images_dir.exists()
+
+
+def test_delete_project_keeps_images_unless_requested(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects_dir = tmp_path / "projects"
+    project_dir = projects_dir / "0123456789ab"
+    images_dir = tmp_path / "dataset" / "images"
+    project_dir.mkdir(parents=True)
+    images_dir.mkdir(parents=True)
+    (images_dir / "cat.jpg").write_bytes(b"image")
+    (project_dir / "project.json").write_text(
+        '{"id": "0123456789ab", "images_dir": "'
+        + str(images_dir).replace("\\", "\\\\")
+        + '"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(project_service_module, "PROJECTS_DIR", projects_dir)
+    service = ProjectService()
+
+    result = service.delete_project("0123456789ab")
+
+    assert result["images_deleted"] is False
+    assert not project_dir.exists()
+    assert (images_dir / "cat.jpg").is_file()
 
 
 def test_delete_project_keeps_images_shared_with_another_project(
@@ -90,8 +117,9 @@ def test_delete_project_keeps_images_shared_with_another_project(
     monkeypatch.setattr(project_service_module, "PROJECTS_DIR", projects_dir)
     service = ProjectService()
 
-    service.delete_project("0123456789ab")
+    result = service.delete_project("0123456789ab", delete_images=True)
 
+    assert result["images_deleted"] is False
     assert not (projects_dir / "0123456789ab").exists()
     assert (images_dir / "cat.jpg").is_file()
     assert (projects_dir / "abcdefabcdef").is_dir()

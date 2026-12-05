@@ -98,6 +98,17 @@ class ProjectPaths {
     return bundledBackendExecutable(path) != null;
   }
 
+  /// Generic download folder. It does not use the open project's directory.
+  static String defaultDatasetDirectory() {
+    final home = Platform.isWindows
+        ? Platform.environment['USERPROFILE']
+        : Platform.environment['HOME'];
+    if (home == null || home.isEmpty) {
+      return p.join(Directory.current.path, 'AUTOLABEL');
+    }
+    return p.join(home, 'Documents', 'AUTOLABEL');
+  }
+
   static String appSupportRoot() {
     if (Platform.isWindows) {
       final appData = Platform.environment['LOCALAPPDATA'];

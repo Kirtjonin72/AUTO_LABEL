@@ -3,11 +3,11 @@
 #endif
 
 #if RuntimeVariant == "cpu"
-  #define MyAppName "AUTOLABEL (CPU)"
-  #define OutputBase "AUTOLABEL-Setup-CPU"
+  #define MyAppName "AUTOLABEL Windows (CPU)"
+  #define OutputBase "AUTOLABEL-Setup-Windows-CPU"
 #else
-  #define MyAppName "AUTOLABEL (NVIDIA GPU)"
-  #define OutputBase "AUTOLABEL-Setup-GPU"
+  #define MyAppName "AUTOLABEL Windows (NVIDIA GPU)"
+  #define OutputBase "AUTOLABEL-Setup-Windows-GPU"
 #endif
 
 #define MyAppVersion "0.1.0"
@@ -50,7 +50,7 @@ Name: "{group}\Read me"; Filename: "{app}\CLIENT_README.txt"
 Name: "{autodesktop}\{#MyAppDir}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
 
 [Code]
 procedure StopAutolabelProcesses;

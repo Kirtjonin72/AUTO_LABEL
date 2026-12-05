@@ -12,8 +12,8 @@ Requirements
 Installation (Windows)
 ----------------------
 1. Run the installer that matches this PC:
-   - AUTOLABEL-Setup-GPU.exe — NVIDIA dedicated GPU (CUDA). Does not work on AMD or Intel graphics.
-   - AUTOLABEL-Setup-CPU.exe — no dedicated NVIDIA GPU.
+   - AUTOLABEL-Setup-Windows-GPU.exe — NVIDIA dedicated GPU (CUDA). Does not work on AMD or Intel graphics.
+   - AUTOLABEL-Setup-Windows-CPU.exe — no dedicated NVIDIA GPU.
 2. If Windows SmartScreen appears: More info → Run anyway (installer is not code-signed yet).
 3. Open AUTOLABEL from the Start menu.
    Installing one replaces the other. They share the same folder and app data.

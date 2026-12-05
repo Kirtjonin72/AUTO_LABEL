@@ -214,7 +214,10 @@ def handle_project_command(
         try:
             project_id = str(payload["project_id"])
             services.annotations.release_project(project_id, projects)
-            return projects.delete_project(project_id)
+            return projects.delete_project(
+                project_id,
+                delete_images=bool(payload.get("delete_images")),
+            )
         except (FileNotFoundError, OSError):
             logger.exception("Could not delete project")
             return _error("PROJECT_DELETE_FAILED", "Could not delete the project.")

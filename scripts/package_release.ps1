@@ -139,8 +139,8 @@ if ($BuildInstaller) {
         }
 
         $channels = @(
-            @{ Variant = "gpu"; VariantId = "cuda-cu126"; FileName = "AUTOLABEL-Setup-GPU.exe" },
-            @{ Variant = "cpu"; VariantId = "cpu"; FileName = "AUTOLABEL-Setup-CPU.exe" }
+            @{ Variant = "gpu"; VariantId = "cuda-cu126"; FileName = "AUTOLABEL-Setup-Windows-GPU.exe" },
+            @{ Variant = "cpu"; VariantId = "cpu"; FileName = "AUTOLABEL-Setup-Windows-CPU.exe" }
         )
         foreach ($channel in $channels) {
             Write-Host "Building $($channel.FileName) ($($channel.VariantId))..."

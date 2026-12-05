@@ -53,9 +53,6 @@ extension AppStateCreate on AppStateProvider {
     _clampPipelineModeToProject();
     _exportFormats =
         AppConstants.defaultExportFormatsForPipelineMode(_pipelineMode);
-    if (project.exportDir.isNotEmpty) {
-      _outputDir = project.exportDir;
-    }
     if (project.hasImagesDir) {
       _inputFolder = project.imagesDir;
     }
@@ -212,12 +209,12 @@ extension AppStateCreate on AppStateProvider {
       final payload = <String, dynamic>{
         'prompt': _prompt.trim(),
         'total_images': _totalImages,
-        'output_dir': _outputDir,
         'label_images': _labelImagesEnabled,
         'engine_config': <String, dynamic>{},
         if (_miningTurboEnabled) 'mining_turbo': true,
         if (_labelImagesEnabled) ..._pipelinePayloadExtras(),
         ...?_activeProject?.toPayload(),
+        'output_dir': _outputDir,
       };
 
       await for (final event in _webSocketService.runAgent(payload)) {

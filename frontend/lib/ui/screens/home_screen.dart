@@ -1,9 +1,12 @@
 // Main screen: navigation rail + active workspace.
 //
 // Each AppWorkspace tab renders a different workspace (Projects, Create, …).
+import 'dart:io';
+
 import 'package:autolabel/core/editor_theme.dart';
 import 'package:autolabel/models/app_workspace.dart';
 import 'package:autolabel/providers/app_state_provider.dart';
+import 'package:autolabel/services/app_update_service.dart';
 import 'package:autolabel/ui/workspaces/controls_workspace.dart';
 import 'package:autolabel/ui/workspaces/create_dataset_workspace.dart';
 import 'package:autolabel/ui/workspaces/editor_workspace.dart';
@@ -27,7 +30,44 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<AppStateProvider>().bootstrap();
+      _offerUpdate();
     });
+  }
+
+  Future<void> _offerUpdate() async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    try {
+      final update = await AppUpdateService().check();
+      if (!mounted || update == null) {
+        return;
+      }
+      final install = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Update ${update.version}'),
+          content: const Text(
+            'A newer AUTOLABEL is available. The AI engine, models, and projects stay on this computer.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Update'),
+            ),
+          ],
+        ),
+      );
+      if (install == true && mounted) {
+        await AppUpdateService().downloadAndInstall(update);
+      }
+    } catch (_) {
+      // A failed check should not block the app.
+    }
   }
 
   void _selectWorkspace(
