@@ -6,15 +6,13 @@ from pathlib import Path
 
 # Stable format IDs sent over WebSocket / stored in export_formats.
 YOLO = "yolo"
-YOLO_BOX = "yolo_box"
 VOC = "voc"
 SEMANTIC_PNG = "semantic_png"
 RLE = "rle"
 PANOPTIC_COCO = "panoptic_coco"
 
 EXPORT_FORMAT_LABELS: dict[str, str] = {
-    YOLO: "YOLO TXT — polygon when the label has a mask, otherwise a box",
-    YOLO_BOX: "YOLO boxes — class cx cy w h, for training a detector",
+    YOLO: "YOLO TXT — normalized bbox or polygon per object",
     VOC: "XML — axis-aligned bboxes in pixels",
     SEMANTIC_PNG: "Semantic PNG — per-pixel class label mask",
     RLE: "RLE JSON — COCO run-length encoded instance masks",
@@ -24,7 +22,7 @@ EXPORT_FORMAT_LABELS: dict[str, str] = {
 FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
     "detection": [YOLO, VOC],
     "semantic": [SEMANTIC_PNG, RLE],
-    "instance": [YOLO, YOLO_BOX, RLE],
+    "instance": [YOLO, RLE],
     "panoptic": [PANOPTIC_COCO],
 }
 
@@ -37,7 +35,7 @@ DEFAULT_FORMATS_BY_PIPELINE_MODE: dict[str, list[str]] = {
 
 FORMATS_BY_EDITOR_MODE: dict[str, list[str]] = {
     "bbox": [YOLO, VOC],
-    "segmentation": [YOLO, YOLO_BOX, RLE, SEMANTIC_PNG],
+    "segmentation": [YOLO, RLE, SEMANTIC_PNG],
 }
 
 
@@ -81,11 +79,6 @@ def yolo_export_dir(export_dir: Path) -> Path:
     return export_dir / "labels" / "yolo_txt"
 
 
-def yolo_box_export_dir(export_dir: Path) -> Path:
-    """Detector-style YOLO boxes live under labels/yolo_box."""
-    return export_dir / "labels" / "yolo_box"
-
-
 def xml_export_dir(export_dir: Path) -> Path:
     """VOC XML files live under labels/xml."""
     return export_dir / "labels" / "xml"
@@ -98,8 +91,6 @@ def export_summary_paths(root: str, formats: list[str]) -> dict[str, str]:
     }
     if YOLO in formats:
         paths[YOLO] = str(yolo_export_dir(base))
-    if YOLO_BOX in formats:
-        paths[YOLO_BOX] = str(yolo_box_export_dir(base))
     if VOC in formats:
         paths[VOC] = str(xml_export_dir(base))
     if SEMANTIC_PNG in formats:
@@ -228,7 +219,6 @@ def remove_export_artifacts_for_image(export_dir: Path, file_name: str) -> None:
     stem = Path(file_name).stem
     candidates = [
         yolo_export_dir(export_dir) / f"{stem}.txt",
-        yolo_box_export_dir(export_dir) / f"{stem}.txt",
         export_dir / "labels" / f"{stem}.txt",
         xml_export_dir(export_dir) / f"{stem}.xml",
         export_dir / "voc" / f"{stem}.xml",

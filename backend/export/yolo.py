@@ -102,8 +102,6 @@ def _segmentation_to_yolo_line(
 def export_coco_to_yolo_labels(
     coco: dict[str, Any],
     labels_dir: Path,
-    *,
-    boxes_only: bool = False,
 ) -> tuple[int, int, list[str]]:
     for key in ("images", "annotations", "categories"):
         if key not in coco:
@@ -142,7 +140,7 @@ def export_coco_to_yolo_labels(
                 continue
             if _annotation_area_fraction(ann, img_w, img_h) < _MIN_OBJECT_AREA_FRACTION:
                 continue
-            seg = None if boxes_only else ann.get("segmentation")
+            seg = ann.get("segmentation")
             seg_line = _segmentation_to_yolo_line(seg, img_w, img_h, id_to_idx[cid]) if seg else None
             if seg_line:
                 rows.append(seg_line)

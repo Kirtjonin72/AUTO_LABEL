@@ -15,7 +15,7 @@ def test_mask_polygons_drop_specks_and_simplify() -> None:
     assert len(polygons[0].segmentation) < 80
 
 
-def test_yolo_box_export_skips_fragments(tmp_path) -> None:
+def test_yolo_export_skips_fragments(tmp_path) -> None:
     coco = {
         "images": [{"id": 1, "file_name": "car.jpg", "width": 1000, "height": 1000}],
         "categories": [{"id": 1, "name": "car"}],
@@ -39,14 +39,10 @@ def test_yolo_box_export_skips_fragments(tmp_path) -> None:
         ],
     }
 
-    files, lines, _names = export_coco_to_yolo_labels(
-        coco,
-        tmp_path,
-        boxes_only=True,
-    )
+    files, lines, _names = export_coco_to_yolo_labels(coco, tmp_path)
     text = (tmp_path / "car.txt").read_text(encoding="utf-8").strip()
     parts = text.split()
     assert files == 1
     assert lines == 1
-    assert len(parts) == 5
     assert parts[0] == "0"
+    assert len(parts) > 5
