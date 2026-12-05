@@ -28,6 +28,7 @@ function Copy-FlutterRelease {
     }
     Write-Host "Copying Flutter release..."
     Copy-Item -Path (Join-Path $FlutterRelease "*") -Destination $Staging -Recurse -Force
+    Get-ChildItem -Path $Staging -Filter "*.lnk" -Recurse -File | Remove-Item -Force
 }
 
 function Copy-BackendBundle {
@@ -130,12 +131,26 @@ if ($UseExistingStaging) {
 if ($BuildInstaller) {
     $InnoCompiler = Find-InnoCompiler
     if ($InnoCompiler) {
-        Write-Host "Building Windows installer with Inno Setup..."
-        & $InnoCompiler (Join-Path $Root "installer\windows\autolabel.iss")
-        if ($LASTEXITCODE -ne 0) {
-            throw "Inno Setup compiler failed."
+        function Write-RuntimeChannel([string]$VariantId) {
+            $path = Join-Path $Staging "runtime_channel.json"
+            $json = "{`r`n  `"variant_id`": `"$VariantId`"`r`n}`r`n"
+            $utf8 = New-Object System.Text.UTF8Encoding $false
+            [System.IO.File]::WriteAllText($path, $json, $utf8)
         }
-        Write-Host "Installer output: release\AUTOLABEL-Setup.exe"
+
+        $channels = @(
+            @{ Variant = "gpu"; VariantId = "cuda-cu126"; FileName = "AUTOLABEL-Setup-GPU.exe" },
+            @{ Variant = "cpu"; VariantId = "cpu"; FileName = "AUTOLABEL-Setup-CPU.exe" }
+        )
+        foreach ($channel in $channels) {
+            Write-Host "Building $($channel.FileName) ($($channel.VariantId))..."
+            Write-RuntimeChannel $channel.VariantId
+            & $InnoCompiler (Join-Path $Root "installer\windows\autolabel.iss") "/DRuntimeVariant=$($channel.Variant)"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Inno Setup compiler failed for $($channel.Variant)."
+            }
+            Write-Host "Installer output: release\$($channel.FileName)"
+        }
     } else {
         Write-Host ""
         Write-Host "Inno Setup 6 not found; skipping .exe installer." -ForegroundColor Yellow

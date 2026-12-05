@@ -17,7 +17,7 @@ Product docs, `.env` configuration, and detailed WebSocket API: [`instructions.m
 
 ## Download (Windows)
 
-Get `AUTOLABEL-Setup.exe` from [Releases](https://github.com/Kirtjonin72/AUTO_LABEL/releases). The installer is a thin client (~50 MB); Florence, SAM, and the Python runtime are installed or downloaded on first use. See [`installer/CLIENT_README.txt`](installer/CLIENT_README.txt) for install notes.
+Get the Windows installer that matches this PC from [Releases](https://github.com/Kirtjonin72/AUTO_LABEL/releases): `AUTOLABEL-Setup-GPU.exe` for an NVIDIA GPU, or `AUTOLABEL-Setup-CPU.exe` otherwise. Each installer is a thin client (~50 MB); Florence, SAM, and the matching Python runtime are downloaded on first use. See [`installer/CLIENT_README.txt`](installer/CLIENT_README.txt) for install notes.
 
 ---
 

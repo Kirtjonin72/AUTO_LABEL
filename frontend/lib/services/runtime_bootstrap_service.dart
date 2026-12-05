@@ -63,6 +63,13 @@ class RuntimeBootstrapService {
           'Runtime installation version does not match this release.');
     }
 
+    final pinned = readPinnedVariantId();
+    if (pinned != null && pinned != metadata.variantId) {
+      throw StateError(
+        'Installed runtime does not match this installer ($pinned).',
+      );
+    }
+
     final package = manifest.packageFor(metadata.variantId);
     if (package == null ||
         package.id != metadata.variantId ||
@@ -133,22 +140,10 @@ class RuntimeBootstrapService {
       return readInstalled()!;
     }
 
-    final gpu = await _gpuDetection.detect();
-    final cudaPackage = manifest.packageFor('cuda-cu126');
-    final cpuPackage = manifest.packageFor('cpu');
-    if (cudaPackage == null || cpuPackage == null) {
-      throw StateError('Runtime manifest is missing cuda or cpu packages.');
-    }
-
-    final RuntimePackageInfo selected;
-    String statusMessage;
-    if (gpu.meetsMinimum(cudaPackage.minDriverVersion)) {
-      selected = cudaPackage;
-      statusMessage = 'Setting up AUTOLABEL for your graphics card...';
-    } else {
-      selected = cpuPackage;
-      statusMessage = 'Setting up AUTOLABEL...';
-    }
+    final selected = await selectRuntimePackage(manifest);
+    final statusMessage = selected.id == 'cuda-cu126'
+        ? 'Setting up AUTOLABEL for your graphics card...'
+        : 'Setting up AUTOLABEL...';
 
     _requireSha256(selected.sha256, 'package');
     _requireSha256(selected.executableSha256, 'backend executable');
@@ -203,6 +198,58 @@ class RuntimeBootstrapService {
 
     onProgress?.call(message: 'Ready.', progress: 1);
     return installed;
+  }
+
+  /// Installer builds pin `runtime_channel.json` to `cuda-cu126` or `cpu`.
+  /// A missing file keeps automatic NVIDIA detection.
+  Future<RuntimePackageInfo> selectRuntimePackage(
+    RuntimeManifest manifest, {
+    String? pinnedVariantId,
+  }) async {
+    final cudaPackage = manifest.packageFor('cuda-cu126');
+    final cpuPackage = manifest.packageFor('cpu');
+    if (cudaPackage == null || cpuPackage == null) {
+      throw StateError('Runtime manifest is missing cuda or cpu packages.');
+    }
+
+    final pinned = pinnedVariantId ?? readPinnedVariantId();
+    if (pinned != null) {
+      final package = manifest.packageFor(pinned);
+      if (package == null) {
+        throw StateError(
+          'This installer requires runtime "$pinned", which is not in the manifest.',
+        );
+      }
+      return package;
+    }
+
+    final gpu = await _gpuDetection.detect();
+    if (gpu.meetsMinimum(cudaPackage.minDriverVersion)) {
+      return cudaPackage;
+    }
+    return cpuPackage;
+  }
+
+  String? readPinnedVariantId() {
+    try {
+      final file = File(
+        p.join(ProjectPaths.projectRoot(), 'runtime_channel.json'),
+      );
+      if (!file.existsSync()) {
+        return null;
+      }
+      final json = jsonDecode(file.readAsStringSync());
+      if (json is! Map) {
+        return null;
+      }
+      final id = (json['variant_id'] as String?)?.trim();
+      if (id == null || id.isEmpty) {
+        return null;
+      }
+      return id;
+    } catch (_) {
+      return null;
+    }
   }
 
   static const _setupMessage = 'Setting up AUTOLABEL...';

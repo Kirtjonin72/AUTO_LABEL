@@ -50,18 +50,20 @@ class AppBootstrapController {
           isFirstTimeSetup: needsRuntimeInstall,
         ),
       );
-      if (needsRuntimeInstall) {
-        final installed = await _runtimeBootstrap.ensureRuntime(
-          onProgress: ({required message, progress}) {
-            onUpdate(
-              AppBootstrapUpdate(
-                message: message,
-                progress: progress,
-                isFirstTimeSetup: true,
-              ),
-            );
-          },
-        );
+      final installed = needsRuntimeInstall
+          ? await _runtimeBootstrap.ensureRuntime(
+              onProgress: ({required message, progress}) {
+                onUpdate(
+                  AppBootstrapUpdate(
+                    message: message,
+                    progress: progress,
+                    isFirstTimeSetup: true,
+                  ),
+                );
+              },
+            )
+          : _runtimeBootstrap.readInstalled();
+      if (installed != null) {
         result = result.copyWith(device: installed.device);
       }
     }

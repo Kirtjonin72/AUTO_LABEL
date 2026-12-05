@@ -26,14 +26,36 @@ class ProjectSettingsDialog extends StatefulWidget {
 
 class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
   final _folderPicker = const FolderPickerService();
+  late final TextEditingController _nameController;
   late AutolabelProject _project;
   bool _saving = false;
-  String? _feedback;
 
   @override
   void initState() {
     super.initState();
     _project = widget.project;
+    _nameController = TextEditingController(text: _project.name);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _close() async {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      _showFeedback('Project name cannot be empty', isError: true);
+      return;
+    }
+    if (name != _project.name) {
+      await _updateProject(name: name);
+      if (!mounted || _project.name != name) {
+        return;
+      }
+    }
+    Navigator.pop(context);
   }
 
   Future<void> _pickImagesFolder() async {
@@ -68,20 +90,32 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
     await _updateProject(resetCover: true);
   }
 
+  void _showFeedback(String message, {required bool isError}) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+      ),
+    );
+  }
+
   Future<void> _updateProject({
+    String? name,
     String? imagesDir,
     String? exportDir,
     String? coverImagePath,
     bool resetCover = false,
     bool reloadEditor = false,
   }) async {
-    setState(() {
-      _saving = true;
-      _feedback = null;
-    });
+    setState(() => _saving = true);
     final provider = context.read<AppStateProvider>();
     final updated = await provider.updateProject(
       _project.id,
+      name: name,
       imagesDir: imagesDir,
       exportDir: exportDir,
       coverImagePath: coverImagePath,
@@ -98,27 +132,25 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
         updated.coverPath != null) {
       await refreshProjectCoverCache(updated.coverPath);
     }
+    if (!mounted) {
+      return;
+    }
+    if (updated != null && _nameController.text != updated.name) {
+      _nameController.value = TextEditingValue(
+        text: updated.name,
+        selection: TextSelection.collapsed(offset: updated.name.length),
+      );
+    }
+    final feedback = updated != null
+        ? (message ?? 'Project updated')
+        : (message ?? 'Could not update project');
     setState(() {
       _saving = false;
       if (updated != null) {
         _project = updated;
-        _feedback = message ?? 'Project updated';
-      } else {
-        _feedback = message ?? 'Could not update project';
       }
     });
-
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(_feedback!),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor:
-            updated != null ? null : Theme.of(context).colorScheme.error,
-      ),
-    );
+    _showFeedback(feedback, isError: updated == null);
   }
 
   @override
@@ -139,6 +171,17 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              TextField(
+                controller: _nameController,
+                enabled: !_saving,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Project name',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _close(),
+              ),
+              const SizedBox(height: 20),
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: AspectRatio(
@@ -209,7 +252,7 @@ class _ProjectSettingsDialogState extends State<ProjectSettingsDialog> {
       ),
       actions: [
         FilledButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
+          onPressed: _saving ? null : _close,
           child: const Text('Done'),
         ),
       ],

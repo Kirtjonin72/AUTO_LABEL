@@ -1,18 +1,30 @@
-#define MyAppName "AUTOLABEL"
+#ifndef RuntimeVariant
+  #define RuntimeVariant "gpu"
+#endif
+
+#if RuntimeVariant == "cpu"
+  #define MyAppName "AUTOLABEL (CPU)"
+  #define OutputBase "AUTOLABEL-Setup-CPU"
+#else
+  #define MyAppName "AUTOLABEL (NVIDIA GPU)"
+  #define OutputBase "AUTOLABEL-Setup-GPU"
+#endif
+
 #define MyAppVersion "0.1.0"
 #define MyAppPublisher "AUTOLABEL"
 #define MyAppExeName "autolabel.exe"
+#define MyAppDir "AUTOLABEL"
 
 [Setup]
 AppId={{A7B3C4D5-E6F7-4890-ABCD-EF1234567890}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppName}
-DefaultGroupName={#MyAppName}
+DefaultDirName={autopf}\{#MyAppDir}
+DefaultGroupName={#MyAppDir}
 DisableProgramGroupPage=yes
 OutputDir=..\..\release
-OutputBaseFilename=AUTOLABEL-Setup
+OutputBaseFilename={#OutputBase}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -33,9 +45,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\..\release\staging\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppDir}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\Read me"; Filename: "{app}\CLIENT_README.txt"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppDir}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

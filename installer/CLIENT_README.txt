@@ -4,21 +4,25 @@ AUTOLABEL — Client install notes
 Requirements
 ------------
 - Windows 10/11 (64-bit) or macOS 12+ (Apple Silicon or Intel build)
-- NVIDIA GPU recommended on Windows (CUDA runtime downloaded on first launch)
+- Windows GPU installer: NVIDIA graphics card with a recent driver
+- Windows CPU installer: no NVIDIA GPU (integrated graphics or CPU only)
 - Internet on first launch (AI engine download) and when selecting a model
-- Free disk space: app (~50 MB) + AI engine (1–4 GB) + models you download (often 5–15 GB)
+- Free disk space: app (~50 MB) + AI engine (CPU ~300 MB, NVIDIA GPU ~2.8 GB) + models you download (often 5–15 GB)
 
 Installation (Windows)
 ----------------------
-1. Run AUTOLABEL-Setup.exe.
+1. Run the installer that matches this PC:
+   - AUTOLABEL-Setup-GPU.exe — NVIDIA dedicated GPU (CUDA). Does not work on AMD or Intel graphics.
+   - AUTOLABEL-Setup-CPU.exe — no dedicated NVIDIA GPU.
 2. If Windows SmartScreen appears: More info → Run anyway (installer is not code-signed yet).
 3. Open AUTOLABEL from the Start menu.
+   Installing one replaces the other. They share the same folder and app data.
 
 First launch
 ------------
-1. AUTOLABEL detects your hardware (NVIDIA GPU and driver version).
-2. With a compatible NVIDIA GPU: downloads CUDA acceleration components (~3.5 GB).
-3. Without a compatible GPU: downloads a lighter CPU engine (~1 GB).
+1. The GPU installer downloads the CUDA engine (~2.8 GB).
+2. The CPU installer downloads the CPU engine (~300 MB).
+3. The installer does not switch engines after install. To change, install the other setup.
 4. Components are stored in %LOCALAPPDATA%\AUTOLABEL\runtime\ and persist across app updates.
 5. AI model weights are NOT included. Install them from the Models page.
 6. Web download searches Bing. No account is required.

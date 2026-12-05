@@ -205,9 +205,10 @@ def handle_project_command(
             if payload.get("reset_cover"):
                 kwargs["reset_cover"] = True
             return projects.update_project(str(payload["project_id"]), **kwargs)
-        except (KeyError, ValueError, FileNotFoundError):
+        except (KeyError, ValueError, FileNotFoundError) as exc:
             logger.exception("Could not update project")
-            return _error("PROJECT_UPDATE_FAILED", "Could not update the project.")
+            message = str(exc).strip() or "Could not update the project."
+            return _error("PROJECT_UPDATE_FAILED", message)
 
     if command == "delete_project":
         try:

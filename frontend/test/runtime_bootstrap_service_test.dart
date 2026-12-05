@@ -63,6 +63,60 @@ void main() {
     );
   });
 
+  test('pinned installer variant selects that runtime', () async {
+    final manifest = RuntimeManifest(
+      version: '1',
+      runtimes: {
+        'cpu': _package(executableSha256: packageHash),
+        'cuda-cu126': _package(
+          id: 'cuda-cu126',
+          folder: 'cuda',
+          label: 'NVIDIA GPU (CUDA 12.6)',
+          executableSha256: packageHash,
+        ),
+      },
+    );
+
+    final cpu = await service.selectRuntimePackage(
+      manifest,
+      pinnedVariantId: 'cpu',
+    );
+    final cuda = await service.selectRuntimePackage(
+      manifest,
+      pinnedVariantId: 'cuda-cu126',
+    );
+
+    expect(cpu.id, 'cpu');
+    expect(cpu.folder, 'cpu');
+    expect(cuda.id, 'cuda-cu126');
+    expect(cuda.folder, 'cuda');
+  });
+
+  test('rejects a pinned runtime that is not in the manifest', () async {
+    final manifest = RuntimeManifest(
+      version: '1',
+      runtimes: {
+        'cpu': _package(executableSha256: packageHash),
+        'cuda-cu126': _package(
+          id: 'cuda-cu126',
+          folder: 'cuda',
+          executableSha256: packageHash,
+        ),
+      },
+    );
+
+    await expectLater(
+      service.selectRuntimePackage(manifest, pinnedVariantId: 'other'),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('not in the manifest'),
+        ),
+      ),
+    );
+  });
+
   test('accepts a contained runtime with matching immutable metadata',
       () async {
     final executable = _writeExecutable(temp, [1, 2, 3]);
@@ -83,13 +137,15 @@ const packageHash =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 RuntimePackageInfo _package({
+  String id = 'cpu',
   String folder = 'cpu',
+  String label = 'CPU',
   required String executableSha256,
 }) {
   return RuntimePackageInfo(
-    id: 'cpu',
+    id: id,
     folder: folder,
-    label: 'CPU',
+    label: label,
     minDriverVersion: 0,
     filename: 'runtime.zip',
     url: 'https://example.invalid/runtime.zip',

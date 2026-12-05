@@ -456,7 +456,7 @@ the manually started backend.
 
 ### RELEASE BUILD (Windows + macOS installers)
 
-**Goal:** Ship a thin client installer (~50 MB) with no developer `.env`, no `user_data/`, no model weights, and no embedded AI engine. On first launch the app detects NVIDIA GPU/drivers and downloads the matching runtime (CUDA or CPU) into `%LOCALAPPDATA%\AUTOLABEL\runtime\`.
+**Goal:** Ship two thin client installers (~50 MB) with no developer `.env`, no `user_data/`, no model weights, and no embedded AI engine. `AUTOLABEL-Setup-GPU.exe` downloads the NVIDIA CUDA runtime on first launch. `AUTOLABEL-Setup-CPU.exe` downloads the CPU runtime. Both land in `%LOCALAPPDATA%\AUTOLABEL\runtime\`. A build without `runtime_channel.json` still detects an NVIDIA GPU automatically.
 
 **Before building:**
 1. Remove personal paths from UI strings (no dev machine paths in hints).
@@ -473,9 +473,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build_runtime_artifacts.ps1 -Va
 #   $env:AUTOLABEL_RUNTIME_BASE_URL = "https://github.com/you/releases/download/v0.1.0"
 #   powershell -ExecutionPolicy Bypass -File scripts\build_runtime_artifacts.ps1 -Variant all
 
-# 3. Thin staging + audit + installer (requires Inno Setup 6):
+# 3. Thin staging + audit + both Windows installers (requires Inno Setup 6):
 powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1 -BuildInstaller
-# Output: release\staging\ (~50 MB) and release\AUTOLABEL-Setup.exe
+# Output: release\staging\ (~50 MB),
+#   release\AUTOLABEL-Setup-GPU.exe  (pins the NVIDIA CUDA runtime)
+#   release\AUTOLABEL-Setup-CPU.exe  (pins the CPU runtime)
 
 # QA only — embed backend in installer (old ~5 GB layout):
 powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1 -FullBundle -BuildInstaller
