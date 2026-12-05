@@ -37,11 +37,11 @@ class AppBootstrapController {
     required AppBootstrapUpdateCallback onUpdate,
   }) async {
     var result = engineConfig;
+    var needsRuntimeInstall = false;
     final installRoot = ProjectPaths.projectRoot();
     if (ProjectPaths.isThinReleaseInstall(installRoot)) {
       final manifest = await _runtimeBootstrap.loadManifest();
-      final needsRuntimeInstall =
-          !(await _runtimeBootstrap.isRuntimeReady(manifest));
+      needsRuntimeInstall = !(await _runtimeBootstrap.isRuntimeReady(manifest));
       onUpdate(
         AppBootstrapUpdate(
           message: needsRuntimeInstall
@@ -68,7 +68,12 @@ class AppBootstrapController {
       }
     }
 
-    onUpdate(const AppBootstrapUpdate(message: 'Starting backend...'));
+    onUpdate(
+      AppBootstrapUpdate(
+        message: 'Starting backend...',
+        isFirstTimeSetup: needsRuntimeInstall,
+      ),
+    );
     await _processManager.start();
     await _webSocketService.connect();
     return result;

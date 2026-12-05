@@ -78,6 +78,9 @@ class BackendProcessManager {
     }
 
     await _freeBackendPortIfNeeded();
+    if (bundledBackend != null) {
+      await _unblockDownloadedRuntime(p.dirname(bundledBackend));
+    }
 
     final logFile = File(ProjectPaths.backendLogFile(_projectRoot!));
     logFile.parent.createSync(recursive: true);
@@ -85,6 +88,7 @@ class BackendProcessManager {
     _logSink!.writeln(
       '\n--- AUTOLABEL backend start ${DateTime.now().toIso8601String()} ---',
     );
+    await _logSink!.flush();
 
     final env = Map<String, String>.from(Platform.environment);
     env['AUTOLABEL_INSTALL_ROOT'] = _projectRoot!;
@@ -197,14 +201,31 @@ class BackendProcessManager {
       return;
     }
 
+    // A previous GPU session can leave autolabel_backend.exe listening.
+    // The CPU engine then exits immediately and the window stays on
+    // "Starting backend". taskkill by name does not depend on the port lookup.
+    await Process.run(
+      'taskkill',
+      ['/IM', 'autolabel_backend.exe', '/F'],
+      runInShell: true,
+    );
+  }
+
+  /// Files extracted from the downloaded runtime keep the browser mark and
+  /// Windows can hold the first CPU launch until that check finishes.
+  Future<void> _unblockDownloadedRuntime(String backendDir) async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    final quoted = backendDir.replaceAll("'", "''");
     await Process.run(
       'powershell',
       [
         '-NoProfile',
         '-Command',
-        "Get-NetTCPConnection -LocalPort ${AppConstants.backendPort} "
-            '-State Listen -ErrorAction SilentlyContinue | '
-            'ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }',
+        "\$exe = Join-Path '$quoted' 'autolabel_backend.exe'; "
+            "if (Get-Item -LiteralPath \$exe -Stream Zone.Identifier -ErrorAction SilentlyContinue) { "
+            "Get-ChildItem -LiteralPath '$quoted' -Recurse -File -ErrorAction SilentlyContinue | Unblock-File }",
       ],
       runInShell: true,
     );
@@ -270,7 +291,11 @@ class BackendProcessManager {
   }
 
   HttpClient _healthClient() {
-    return HttpClient()..findProxy = (_) => 'DIRECT';
+    final client = HttpClient();
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionTimeout = const Duration(seconds: 5);
+    client.idleTimeout = const Duration(seconds: 5);
+    return client;
   }
 
   Future<bool> _requestVerifiedHealth(HttpClient client) async {

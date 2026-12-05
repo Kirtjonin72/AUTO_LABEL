@@ -95,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return Scaffold(
-      body: state.initializing
+      body: state.initializing || !state.backendReady
           ? Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
@@ -104,7 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CircularProgressIndicator(),
+                      if (state.initializing) const CircularProgressIndicator(),
                       if (state.statusMessage != null) ...[
                         const SizedBox(height: 20),
                         Text(
@@ -131,6 +131,15 @@ class _HomeScreenState extends State<HomeScreen> {
                                         .onSurface
                                         .withValues(alpha: 0.65),
                                   ),
+                        ),
+                      ],
+                      if (!state.initializing) ...[
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: () => context
+                              .read<AppStateProvider>()
+                              .bootstrap(),
+                          child: const Text('Retry'),
                         ),
                       ],
                     ],
