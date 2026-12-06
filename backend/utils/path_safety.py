@@ -22,6 +22,23 @@ def validate_project_id(project_id: str) -> str:
     return value
 
 
+def validate_dataset_file_name(file_name: str) -> str:
+    """Accept a basename or a relative path that stays inside the dataset.
+
+    ``train/photo.jpg`` is kept. ``..``, absolute paths, and empty segments
+    are rejected. Slashes are normalized to ``/``.
+    """
+    value = str(file_name).strip().replace("\\", "/")
+    if not value or value.startswith("/") or (len(value) >= 2 and value[1] == ":"):
+        raise ValueError("File name must stay inside the dataset")
+    parts = [part for part in value.split("/") if part not in {"", "."}]
+    if not parts or any(part == ".." or "\x00" in part or ":" in part for part in parts):
+        raise ValueError("File name must stay inside the dataset")
+    if len(parts) == 1:
+        return validate_file_name(parts[0])
+    return "/".join(parts)
+
+
 def validate_file_name(file_name: str) -> str:
     """Return a safe, non-empty basename or raise ``ValueError``.
 

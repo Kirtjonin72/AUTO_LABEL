@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from backend.export.coco_builder import CocoBuilder
-from backend.export.registry import xml_export_dir, yolo_export_dir
-from backend.export.yolo_import import _read_class_names, import_yolo_label_file
+from backend.export.registry import xml_export_dir
+from backend.export.yolo_import import discover_class_names, import_yolo_label_file
 
 _LABEL_SKIP = {"class_index.txt", "classes_yolo.txt", "classes.txt"}
 
@@ -24,10 +24,11 @@ def absorb_disk_labels(
     """
     info = builder.data.setdefault("info", {})
     if info.get("disk_labels_imported"):
-        return False
+        return _fill_empty_categories(builder, images_dir, export_dir)
     if builder.data.get("annotations"):
+        changed = _fill_empty_categories(builder, images_dir, export_dir)
         info["disk_labels_imported"] = True
-        return True
+        return changed
 
     images = {
         str(image.get("file_name") or ""): image
@@ -43,30 +44,38 @@ def absorb_disk_labels(
     return True
 
 
+def _fill_empty_categories(
+    builder: CocoBuilder,
+    images_dir: Path,
+    export_dir: Path,
+) -> bool:
+    if builder.data.get("categories"):
+        return False
+    names = discover_class_names(export_dir, images_dir)
+    if not names:
+        return False
+    _replace_categories(builder, names)
+    return True
+
+
 def _import_yolo(
     builder: CocoBuilder,
     images: dict[str, dict[str, Any]],
     images_dir: Path,
     export_dir: Path,
 ) -> bool:
-    labels_dir = _yolo_dir(export_dir)
-    class_names = _read_class_names(labels_dir)
-    if not (labels_dir / "classes_yolo.txt").is_file():
-        class_names = _read_class_names(images_dir)
-    named = (labels_dir / "classes_yolo.txt").is_file() or (
-        images_dir / "classes_yolo.txt"
-    ).is_file()
-    if named:
+    label_files = _yolo_files(export_dir) + _yolo_files(images_dir)
+    class_names = discover_class_names(export_dir, images_dir)
+    if class_names:
         _replace_categories(builder, class_names)
+    else:
+        class_names = ["object"]
 
     added = False
     for file_name, image in images.items():
-        stem = Path(file_name).stem
-        label_path = labels_dir / f"{stem}.txt"
-        if not label_path.is_file():
-            sibling = images_dir / f"{stem}.txt"
-            if _is_label_txt(sibling):
-                label_path = sibling
+        label_path = _match_label(file_name, label_files)
+        if label_path is None:
+            continue
         imported = import_yolo_label_file(
             label_path,
             int(image["width"]),
@@ -114,11 +123,36 @@ def _import_voc(
     return added
 
 
-def _yolo_dir(export_dir: Path) -> Path:
-    nested = yolo_export_dir(export_dir)
-    if nested.is_dir():
-        return nested
-    return export_dir / "labels"
+def _yolo_files(folder: Path) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return [path for path in folder.rglob("*.txt") if _is_label_txt(path)]
+
+
+def _match_label(file_name: str, label_files: list[Path]) -> Path | None:
+    image_rel = Path(file_name.replace("\\", "/"))
+    stem = image_rel.stem
+    parent = image_rel.parent.name.lower()
+    matches = [path for path in label_files if path.stem == stem]
+    if not matches:
+        return None
+    if parent:
+        same_folder = [path for path in matches if path.parent.name.lower() == parent]
+        if same_folder:
+            matches = same_folder
+    if len(matches) == 1:
+        return matches[0]
+    parts = image_rel.parts
+    if parts and parts[0].lower() == "images":
+        wanted = Path("labels", *parts[1:]).with_suffix(".txt")
+        for path in matches:
+            try:
+                relative = path.resolve().relative_to(path.anchor)
+            except ValueError:
+                relative = path
+            if relative.as_posix().endswith(wanted.as_posix()):
+                return path
+    return matches[0]
 
 
 def _xml_path(export_dir: Path, stem: str) -> Path:

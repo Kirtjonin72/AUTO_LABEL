@@ -18,14 +18,44 @@ def list_sorted_images(folder: Path) -> list[Path]:
     return sorted(files, key=lambda p: p.name.lower())
 
 
+def list_images_for_dataset(folder: Path) -> list[Path]:
+    """Images directly in ``folder``, or in its subfolders when the top is empty."""
+    direct = list_sorted_images(folder)
+    if direct or not folder.is_dir():
+        return direct
+    nested = [
+        path
+        for path in folder.rglob("*")
+        if path.is_file() and path.suffix.lower() in _IMAGE_EXTENSIONS
+    ]
+    return sorted(nested, key=lambda path: path.relative_to(folder).as_posix().lower())
+
+
+def dataset_image_name(folder: Path, path: Path) -> str:
+    """Basename for a file in ``folder``, or a relative path when it is nested."""
+    relative = path.resolve().relative_to(folder.resolve())
+    if len(relative.parts) == 1:
+        return relative.name
+    return relative.as_posix()
+
+
 def images_dir_stats(folder: Path) -> tuple[int, int]:
     """Return (image_count, max_mtime_ns) without sorting filenames."""
     if not folder.is_dir():
         return 0, 0
     count = 0
     max_mtime_ns = 0
-    for path in folder.iterdir():
-        if not path.is_file() or path.suffix.lower() not in _IMAGE_EXTENSIONS:
+    direct = True
+    paths = list(folder.iterdir())
+    if not any(path.is_file() and path.suffix.lower() in _IMAGE_EXTENSIONS for path in paths):
+        paths = [
+            path
+            for path in folder.rglob("*")
+            if path.is_file() and path.suffix.lower() in _IMAGE_EXTENSIONS
+        ]
+        direct = False
+    for path in paths:
+        if direct and (not path.is_file() or path.suffix.lower() not in _IMAGE_EXTENSIONS):
             continue
         count += 1
         max_mtime_ns = max(max_mtime_ns, int(path.stat().st_mtime_ns))

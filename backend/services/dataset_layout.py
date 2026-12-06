@@ -13,9 +13,9 @@ _LABEL_SKIP = {"class_index.txt", "classes_yolo.txt", "classes.txt"}
 def infer_dataset_layout(folder: str | Path) -> tuple[Path, Path, str]:
     """Return ``(images_dir, export_dir, suggested_name)`` for an existing dataset.
 
-    Accepts the dataset root (``project_1`` with ``images/``) or the images
-    folder itself. Labels are taken from ``labels/yolo_txt``, ``labels/xml``,
-    the older ``labels/`` and ``voc/`` folders, or ``annotations.json``.
+    Accepts a dataset root whose photos and labels live in subfolders of any
+    name. A single image folder is used directly. When photos are split across
+    several folders, the root is returned so each photo keeps its relative path.
     """
     root = Path(folder).expanduser()
     if not root.is_dir():
@@ -60,15 +60,24 @@ def _from_project_json(root: Path) -> tuple[Path, Path, str] | None:
 
 
 def _images_dir(root: Path) -> Path | None:
-    candidates = [root / "images", root / "exports" / "images", root]
-    best: Path | None = None
-    best_count = 0
-    for candidate in candidates:
-        count = len(list_sorted_images(candidate)) if candidate.is_dir() else 0
-        if count > best_count:
-            best = candidate
-            best_count = count
-    return best.resolve() if best is not None else None
+    holders = [
+        (candidate.resolve(), len(list_sorted_images(candidate)))
+        for candidate in _directories(root)
+        if candidate.is_dir() and list_sorted_images(candidate)
+    ]
+    if not holders:
+        return None
+    if len(holders) == 1:
+        return holders[0][0]
+    return root.resolve()
+
+
+def _directories(root: Path) -> list[Path]:
+    directories = [root]
+    for path in root.rglob("*"):
+        if path.is_dir():
+            directories.append(path)
+    return directories
 
 
 def _export_dir(root: Path, images_dir: Path) -> Path:
@@ -95,12 +104,12 @@ def _export_dir(root: Path, images_dir: Path) -> Path:
 def _has_label_files(folder: Path) -> bool:
     for labels in (folder / "labels" / "yolo_txt", folder / "labels"):
         if labels.is_dir() and any(
-            _is_yolo_file(path) for path in labels.iterdir() if path.is_file()
+            _is_yolo_file(path) for path in labels.rglob("*") if path.is_file()
         ):
             return True
     for voc in (folder / "labels" / "xml", folder / "voc"):
         if voc.is_dir() and any(
-            path.is_file() and path.suffix.lower() == ".xml" for path in voc.iterdir()
+            path.is_file() and path.suffix.lower() == ".xml" for path in voc.rglob("*")
         ):
             return True
     annotations = folder / "annotations.json"

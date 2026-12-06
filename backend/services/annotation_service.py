@@ -18,9 +18,7 @@ from backend.export.registry import (
     allowed_formats,
     remove_export_format_files,
     remove_export_artifacts_for_image,
-    yolo_export_dir,
 )
-from backend.export.yolo_import import _read_class_names, import_yolo_label_file
 from backend.services.disk_labels import absorb_disk_labels
 from backend.utils.coords import (
     bbox_xywh_pixels_from_xyxy_norm,
@@ -28,7 +26,11 @@ from backend.utils.coords import (
     denormalize_flat_coords,
     polygon_area,
 )
-from backend.services.annotation_mode import infer_annotation_mode, set_annotation_mode
+from backend.services.annotation_mode import (
+    annotation_mode_for_open,
+    infer_annotation_mode,
+    set_annotation_mode,
+)
 from backend.services.dataset_paths import DatasetPaths, resolve_dataset_paths
 from backend.services.image_paths import resolve_images_dir
 from backend.services.project_storage import migrate_stray_annotations, purge_stray_annotations
@@ -48,8 +50,17 @@ from backend.services.panoptic_categories import (
 )
 from backend.services.dataset_index import DatasetIndex, index_db_path
 from backend.services.annotation_store import AnnotationStore
-from backend.utils.image_io import images_dir_stats, list_sorted_images, read_image_size
-from backend.utils.path_safety import safe_join_under_root, validate_file_name
+from backend.utils.image_io import (
+    dataset_image_name,
+    images_dir_stats,
+    list_images_for_dataset,
+    read_image_size,
+)
+from backend.utils.path_safety import (
+    safe_join_under_root,
+    validate_dataset_file_name,
+    validate_file_name,
+)
 
 _MAX_BRUSH_MASK_DIMENSION = 32_768
 _MAX_BRUSH_MASK_PIXELS = 100_000_000
@@ -69,8 +80,9 @@ def _validate_brush_mask_dimensions(width: int, height: int) -> None:
 
 
 def resolve_image_path(images_dir: Path, file_name: str) -> Path:
-    """Resolve a safe image basename beneath an image root."""
-    return safe_join_under_root(images_dir, validate_file_name(file_name))
+    """Resolve a dataset image, including one stored in a subfolder."""
+    relative = validate_dataset_file_name(file_name)
+    return safe_join_under_root(images_dir, *Path(relative).parts)
 
 
 def resolve_existing_image_path(
@@ -139,7 +151,8 @@ def drop_unused_default_object(builder: CocoBuilder) -> bool:
 
 def sync_images(builder: CocoBuilder, images_dir: Path) -> None:
     """Synchronize a COCO image manifest with image files on disk."""
-    on_disk_names = {path.name for path in list_sorted_images(images_dir)}
+    image_files = list_images_for_dataset(images_dir)
+    on_disk_names = {dataset_image_name(images_dir, path) for path in image_files}
     seen_names: set[str] = set()
     kept_images: list[dict] = []
     kept_ids: set[int] = set()
@@ -159,14 +172,15 @@ def sync_images(builder: CocoBuilder, images_dir: Path) -> None:
         if int(annotation["image_id"]) in kept_ids
     ]
 
-    for path in list_sorted_images(images_dir):
-        if path.name in seen_names:
+    for path in image_files:
+        file_name = dataset_image_name(images_dir, path)
+        if file_name in seen_names:
             continue
         size = read_image_size(path)
         if size is None:
             continue
         width, height = size
-        builder.add_image(path.name, width, height)
+        builder.add_image(file_name, width, height)
 
 
 def reconcile_image_dimensions(builder: CocoBuilder, images_dir: Path) -> bool:
@@ -231,6 +245,17 @@ class AnnotationService:
         self._annotation_store = AnnotationStore()
         # images root -> (resolved dir, image count, max mtime ns, scanned at)
         self._images_scan_cache: dict[str, tuple[Path, int, int, float]] = {}
+
+    @staticmethod
+    def _open_annotation_mode(
+        payload: dict[str, Any],
+        paths: DatasetPaths,
+        builder_data: dict[str, Any],
+    ) -> str:
+        pipeline_mode = resolve_pipeline_mode(payload, project_id=paths.project_id)
+        mode = annotation_mode_for_open(builder_data, pipeline_mode)
+        set_annotation_mode(builder_data, mode)
+        return mode
 
     @staticmethod
     def _session_key(paths: DatasetPaths) -> str:
@@ -512,7 +537,7 @@ class AnnotationService:
         if not has_images_dir:
             builder = self._load_or_create_builder(paths)
             self._ensure_all_category_colors(paths, builder, persist=True)
-            mode = infer_annotation_mode(builder.data)
+            mode = self._open_annotation_mode(payload, paths, builder.data)
             annotation_count = len(builder.data.get("annotations") or [])
             export_scope = self._export_format_scope(payload, paths, builder.data)
             stored_formats = self._dataset_export_formats(payload, paths, builder)
@@ -576,7 +601,7 @@ class AnnotationService:
         page_images = index.fetch_page(offset, limit)
         total_images = index.total_count()
         labeled_count = index.labeled_count()
-        mode = infer_annotation_mode(builder.data)
+        mode = self._open_annotation_mode(payload, paths, builder.data)
         annotation_count = len(builder.data.get("annotations") or [])
         export_scope = self._export_format_scope(payload, paths, builder.data)
         stored_formats = self._dataset_export_formats(payload, paths, builder)
@@ -1157,7 +1182,7 @@ class AnnotationService:
 
     def delete_dataset_image(self, payload: dict[str, Any]) -> dict[str, Any]:
         paths = resolve_dataset_paths(payload)
-        file_name = validate_file_name(str(payload["file_name"]))
+        file_name = validate_dataset_file_name(str(payload["file_name"]))
         key = self._session_key(paths)
         session = self._sessions.get(key)
         if session is not None:
@@ -1389,36 +1414,15 @@ class AnnotationService:
             index.close()
             return builder, images_dir, imported_yolo
 
-        labels_dir = yolo_export_dir(paths.export_dir)
-        if not (labels_dir / "classes_yolo.txt").is_file():
-            labels_dir = paths.export_dir / "labels"
-        class_names = _read_class_names(labels_dir)
-        categories = [
-            {"id": index + 1, "name": name}
-            for index, name in enumerate(class_names)
-        ]
-        builder = CocoBuilder(categories)
-
-        for path in list_sorted_images(images_dir):
+        builder = CocoBuilder([])
+        for path in list_images_for_dataset(images_dir):
             size = read_image_size(path)
             if size is None:
                 continue
             width, height = size
-            file_name = path.name
-            image_id = builder.add_image(file_name, width, height)
-
-            yolo_path = labels_dir / f"{path.stem}.txt"
-            imported = import_yolo_label_file(yolo_path, width, height, class_names)
-            if imported:
-                imported_yolo = True
-            for item in imported:
-                builder.add_annotation(
-                    image_id=image_id,
-                    category_id=int(item["category_id"]),
-                    bbox=list(item["bbox"]),
-                    segmentation=list(item["segmentation"]),
-                    area=float(item["area"]),
-                )
+            builder.add_image(dataset_image_name(images_dir, path), width, height)
+        if absorb_disk_labels(builder, images_dir, paths.export_dir):
+            imported_yolo = bool(builder.data.get("annotations"))
 
         builder.save(coco_path)
         self._touch_session(paths, builder, images_dir, preserve_caches=False)

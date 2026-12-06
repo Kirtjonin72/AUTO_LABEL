@@ -30,6 +30,23 @@ def ann_has_mask_segmentation(ann: dict[str, Any]) -> bool:
     return False
 
 
+def annotation_mode_for_open(
+    builder_data: dict[str, Any],
+    pipeline_mode: str | None,
+) -> str:
+    """Keep the editor on the type chosen for the project.
+
+    A detection project stays boxes even when an imported label file stored
+    a polygon. Without a project type, the shape of the labels decides.
+    """
+    from backend.services.pipeline_mode import annotation_mode_for_pipeline
+
+    normalized = str(pipeline_mode or "").strip().lower()
+    if normalized in {"detection", "instance", "semantic", "panoptic"}:
+        return annotation_mode_for_pipeline(normalized)
+    return infer_annotation_mode(builder_data)
+
+
 def infer_annotation_mode(builder_data: dict[str, Any]) -> str:
     info = builder_data.get("info") or {}
     stored = str(info.get("annotation_mode") or "").strip().lower()

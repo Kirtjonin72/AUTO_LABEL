@@ -23,7 +23,7 @@ from backend.services.pipeline_mode import (
     normalize_pipeline_mode,
 )
 from backend.services.panoptic_categories import initial_panoptic_annotations_info
-from backend.utils.image_io import list_sorted_images
+from backend.utils.image_io import list_images_for_dataset
 from backend.utils.path_safety import (
     safe_join_under_root,
     validate_file_name,
@@ -150,7 +150,7 @@ class ProjectService:
         )
 
     def _make_cover(self, images_dir: Path, project_dir: Path) -> str | None:
-        images = list_sorted_images(images_dir)
+        images = list_images_for_dataset(images_dir)
         if not images:
             return None
         return self._set_cover_from_file(images[0], project_dir)
@@ -540,7 +540,7 @@ class ProjectService:
             resolved_image_count = image_count
         else:
             resolved_image_count = (
-                len(list_sorted_images(images_dir)) if has_images_dir else 0
+                len(list_images_for_dataset(images_dir)) if has_images_dir else 0
             )
 
         annotations_path = project_dir / "annotations.json"
