@@ -10,7 +10,7 @@
   #define OutputBase "AUTOLABEL-Setup-Windows-GPU"
 #endif
 
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "AUTOLABEL"
 #define MyAppExeName "autolabel.exe"
 #define MyAppDir "AUTOLABEL"

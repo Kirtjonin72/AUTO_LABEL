@@ -4,7 +4,7 @@ class AppConstants {
 
   // --- Backend connectivity ---
 
-  static const appVersion = '0.1.0';
+  static const appVersion = '0.1.1';
 
   static const backendPort = 8765;
   static const wsUrl = 'ws://127.0.0.1:8765/ws';
